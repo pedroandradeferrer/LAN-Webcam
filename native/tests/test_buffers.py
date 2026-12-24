@@ -41,6 +41,22 @@ class Buffers(unittest.TestCase):
         old=cv2.GaussianBlur(x[:,:,0],(5,5),1)
         self.assertLess(cv2.absdiff(mask,x[:,:,0]).mean(),cv2.absdiff(old,x[:,:,0]).mean())
 
+    def test_strip_boundaries(self):
+        fx=Effects()
+        x=np.random.default_rng(4).integers(0,256,(385,512,3),dtype=np.uint8)
+        original=x.copy()
+        alpha=np.tile(np.arange(256,dtype=np.uint8)[:,None],(1,256))
+        def segment(image,mode,bgr):
+            fx.small[:]=cv2.resize(image,(256,256))
+            return alpha
+        fx.segment=segment
+        prev,_=fx.render(x,1,False,1)
+        a=cv2.resize(alpha,(512,385)).astype('float32')/255
+        bg=cv2.resize(cv2.GaussianBlur(fx.small,(25,25),7),(512,385))
+        expected=cv2.blendLinear(x,bg,a,1-a)
+        np.testing.assert_allclose(prev[:,:,::-1],expected,atol=1)
+        np.testing.assert_array_equal(x,original)
+
     def test_mask_protocol_and_reset(self):
         fx=Effects()
         try:

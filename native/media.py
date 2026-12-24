@@ -75,8 +75,15 @@ class Effects:
             alpha=self.segment(bgr,mode,bgr=True)
             size=bgr.shape[1],bgr.shape[0]
             bg=cv2.resize(cv2.GaussianBlur(self.small,(25,25),7),size)
-            a=cv2.resize(alpha,size).astype('float32')/255
-            bgr=cv2.blendLinear(bgr,bg,a,1-a)
+            alpha=cv2.resize(alpha,size)
+            # Blend strips into the private background buffer. Only the strip
+            # needs float weights. Never mutate an array owned by PyAV.
+            for start in range(0,size[1],96):
+                rows=slice(start,start+96)
+                a=alpha[rows].astype('float32')
+                a*=1/255
+                cv2.blendLinear(bgr[rows],bg[rows],a,1-a,dst=bg[rows])
+            bgr=bg
             del bg,a,alpha
         packet=pack(bgr,mask) if send else None
         h,w=bgr.shape[:2]

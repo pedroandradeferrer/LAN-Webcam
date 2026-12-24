@@ -36,5 +36,5 @@ O GitHub Actions utiliza Windows hospedado, loopback e Qt fora da tela. Gera um 
 
 Ambiente Windows Python 3.12 em ../.tools/desktop, dependências em requirements.txt. Execute os scripts a partir da raiz do projeto. Android usa JDK 25 e ferramentas em native/.tools/mobile. Crie native/.tools/mobile/out. Execute native/android/deps.ps1 em ambiente novo, depois native/android/build.ps1. Preserve a chave local para atualizações. Execute native/build.ps1 com o app fechado. O empacotamento substitui apenas a pasta de distribuição 0.4.2.
 
-Com o receptor nativo fechado execute native/tests/transport.py via Python do ambiente desktop. Testa PIN inválido, autorização, persistência, download, conexão da fonte e negociação ICE/DTLS sem mídia. native/tests/effects.py usa como argumento a captura de teste de referência local e verifica pixels específicos. A medição com câmera real ainda está pendente.
+O fluxo develop-042 compara a referência e a candidata em processos separados. measure.py mede a etapa de mídia em memória privada após cada quadro, sem Qt ou rede. transport.py inclui emissor, receptor e consumidor da saída na mesma máquina, valida autenticação, reconexão e vídeo Full HD. Execute apenas em Windows descartável na nuvem.
 

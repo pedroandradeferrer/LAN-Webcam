@@ -38,6 +38,8 @@ jobs:
           python -m venv .tools/desktop
           .tools/desktop/Scripts/python.exe -m pip install -r native/requirements.txt
       - run: .tools/desktop/Scripts/python.exe -m unittest discover -s native/tests -v
+      - run: .tools/desktop/Scripts/python.exe native/tests/measure.py reference/native
+      - run: .tools/desktop/Scripts/python.exe native/tests/measure.py native
       - name: Gerar APK descartável
         run: |
           New-Item -ItemType Directory -Force native/.tools/mobile/out | Out-Null
