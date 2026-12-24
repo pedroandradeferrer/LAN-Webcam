@@ -1,0 +1,28 @@
+QWidget {background:#0c111a;color:#e9f1ff;font:14px "Segoe UI";selection-background-color:#17675e}
+QFrame#panel,QScrollArea{background:#141c28;border:1px solid #253142;border-radius:17px}
+QLabel,QCheckBox,QFrame#panel QWidget#content{background:transparent}
+QLabel#muted{color:#a0b1c7;font-size:13px}
+QLabel#section{color:#8b9eb9;font:600 11px "Segoe UI";letter-spacing:1.4px}
+QLabel#title{font:600 20px "Segoe UI"}
+QLabel#pin{font:600 33px "Consolas";letter-spacing:5px;color:#6cede0}
+QLabel#tag{background:#133732;color:#72edd1;border-radius:12px;padding:6px 13px;font-weight:600}
+QLabel#screen{background:#070b11;border:1px solid #253142;border-radius:16px;color:#a5b6cd;font-size:16px}
+QPushButton,QComboBox{border-radius:10px;border:1px solid #314157;background:#202f43;color:#eaf1ff;padding:9px 10px;font-weight:500}
+QPushButton:hover,QComboBox:hover{background:#2c4059;border-color:#618399}
+QPushButton:disabled,QComboBox:disabled{color:#72839a;background:#151d2a}
+QPushButton#primary{background:#62e5c5;color:#07221e;border:0;font-weight:600}
+QPushButton#primary:hover{background:#8df7dd}
+QPushButton#stop{background:#432332;border:0;color:#ffb9c6}
+QPushButton#link{background:transparent;border:0;color:#77dfd2;text-align:left;padding:4px 0}
+QComboBox QAbstractItemView{background:#1f2c40;color:white;selection-background-color:#23554f}
+QCheckBox{spacing:9px;padding:6px 0}
+QCheckBox::indicator{width:16px;height:16px;border-radius:5px;border:1px solid #53657e;background:#0e1620}
+QCheckBox::indicator:checked{background:#62e5c5;border:3px solid #277168;width:12px;height:12px}
+QSlider::groove:horizontal{background:#2b394e;height:5px;border-radius:2px}
+QSlider::handle:horizontal{width:14px;background:#62e5c5;margin:-5px 0;border-radius:7px}
+QScrollBar:vertical{width:6px;background:#141c28}
+QScrollBar::handle:vertical{background:#43536c;border-radius:3px}
+QMenu{background:#141c28;padding:8px}
+QMenu::item{padding:8px 20px}
+QMenu::item:selected{background:#215449}
+QWidget#content,QScrollArea>QWidget>QWidget{background:#141c28;border-radius:16px}QComboBox::drop-down{border:0;width:26px}
