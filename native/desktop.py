@@ -75,7 +75,8 @@ class Window(QMainWindow):
         self.forget=button('Revogar autorização',lambda:self.cmd('forget'),'link');left.addWidget(self.forget);self.forget.hide()
         left.addStretch()
         self.stop=button('Desconectar',lambda:self.cmd('stop'),'stop');left.addWidget(self.stop);self.stop.hide()
-        left.addWidget(button('Baixar APK 0.4.0',self.show_qr,'primary'))
+        has_apk=(ASSETS/'LAN-Webcam-0.4.0.apk').is_file()
+        if has_apk:left.addWidget(button('Baixar APK 0.4.0',self.show_qr,'primary'))
         center=QVBoxLayout();center.setSpacing(12);body.addLayout(center,1)
         self.screen=label('','screen');self.screen.setAlignment(Qt.AlignCenter)
         self.screen.setSizePolicy(QSizePolicy.Ignored,QSizePolicy.Ignored)
@@ -85,8 +86,8 @@ class Window(QMainWindow):
         self.qr=label();self.qr.setAlignment(Qt.AlignCenter)
         code=qrcode.make('https://'+self.engine.ip+':8273/LAN-Webcam-0.4.0.apk',box_size=5,border=3).convert('RGB')
         self.qr.setPixmap(QPixmap.fromImage(QImage(code.tobytes(),*code.size,code.width*3,QImage.Format_RGB888).copy()))
-        intro.addWidget(self.qr)
-        for t,s in [('Instale o app no Android','title'),('Leia o QR para baixar o APK 0.4.0.','muted'),('Depois, digite o IP e o PIN exibidos à esquerda.','muted')]:
+        if has_apk:intro.addWidget(self.qr)
+        for t,s in [('Instale o app no Android' if has_apk else 'Abra o LAN Webcam 0.4.0 no Android','title'),('Leia o QR para baixar o APK 0.4.0.' if has_apk else 'Esta prévia para Windows requer o APK já instalado.','muted'),('Depois, digite o IP e o PIN exibidos à esquerda.','muted')]:
             l=label(t,s);l.setAlignment(Qt.AlignCenter);intro.addWidget(l)
         stack.addWidget(self.welcome)
         center.addWidget(self.screen,1)
