@@ -6,7 +6,7 @@ import aioice.ice
 from aiortc import RTCPeerConnection, RTCConfiguration, RTCSessionDescription
 from aiortc.sdp import candidate_from_sdp
 from av import AudioResampler
-from media import ASSETS, Effects, encode
+from media import ASSETS, Effects
 from identity import Identity
 import guard, queues04
 
@@ -26,6 +26,7 @@ class Engine:
         self.keys=Identity(self.ip,folder)
         self.loop=aio.new_event_loop()
         self.effect=0
+        self.generation=0
         self.pool=ThreadPoolExecutor(1)
         self.fx=Effects()
         self.clients=set()
@@ -70,6 +71,7 @@ class Engine:
             await self.action('stop')
         if cmd=='accept' and self.pending and not self.pending.done():self.pending.set_result(value)
         if cmd=='effect':
+            self.generation+=1
             self.effect=value
             self.latest=self.packet=None
             await self.blank()
@@ -220,13 +222,16 @@ class Engine:
             if stage=='peer.close' and not self.video_fault:await self.stop_video(exc,stage)
 
     async def release_media(self):
+        self.generation+=1
         pc,self.pc=self.pc,None
         self.latest=self.packet=None
         tasks=self.tracks-{aio.current_task()}
         self.tracks.clear()
         for task in tasks:task.cancel()
         if tasks:await aio.gather(*tasks,return_exceptions=True)
-        if pc:await self.cleanup(pc.close(),'peer.close')
+        if pc:
+            await self.cleanup(pc.close(),'peer.close')
+            await self.cleanup(self.loop.run_in_executor(self.pool,self.fx.reset),'buffers.reset')
 
     async def stop_video(self,exc,stage='video'):
         if self.video_fault:return
@@ -267,12 +272,13 @@ class Engine:
             pc,frame=self.latest
             self.latest=None
             mode=self.effect
-            def render(frame=frame,mode=mode):
-                image=self.fx.process(frame.to_ndarray(format='rgb24'),mode)
-                return image,encode(image) if self.clients else None
+            generation=self.generation
+            send=bool(self.clients)
+            def render(frame=frame,mode=mode,generation=generation,send=send):
+                return self.fx.render(frame.to_ndarray(format='rgb24'),mode,send,generation)
             try:
                 image,packet=await aio.wait_for(self.loop.run_in_executor(self.pool,render),10)
-                if not self.video_fault and self.pc is pc and mode==self.effect:
+                if not self.video_fault and self.pc is pc and generation==self.generation:
                     self.event('image',image)
                     self.packet=packet
                     self.sequence+=1

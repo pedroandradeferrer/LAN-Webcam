@@ -45,7 +45,7 @@ def protect():
         raise RuntimeError('Job Object não confirmado')
     if not 0<usage()<SOFT:raise MemoryError()
     _job=job
-    log.info('startup version=0.4.1 hard_mib=%d soft_mib=%d',HARD//MIB,SOFT//MIB)
+    log.info('startup version=0.4.2 hard_mib=%d soft_mib=%d',HARD//MIB,SOFT//MIB)
 
 def usage():
     import win32api,win32process

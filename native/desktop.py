@@ -47,7 +47,7 @@ class Window(QMainWindow):
     exiting=False
     def __init__(self,cidr):
         super().__init__()
-        self.setWindowTitle('LAN Webcam   •   0.4.1')
+        self.setWindowTitle('LAN Webcam   •   0.4.2')
         self.resize(1240,756);self.setMinimumSize(1020,680)
         self.bridge=Bridge();self.bridge.signal.connect(self.update_event)
         self.engine=Engine(cidr,self.bridge.push)
@@ -57,7 +57,7 @@ class Window(QMainWindow):
         page=QVBoxLayout(root);page.setContentsMargins(22,16,22,18);page.setSpacing(16)
         logo=label();logo.setPixmap(QPixmap(str(ASSETS/'icon.png')).scaledToHeight(46,Qt.SmoothTransformation))
         self.badge=label('●   Iniciando','tag')
-        page.addLayout(row(logo,label('LAN Webcam','title'),label('  0.4.1    /    WINDOWS','section'),None,self.badge))
+        page.addLayout(row(logo,label('LAN Webcam','title'),label('  0.4.2    /    WINDOWS','section'),None,self.badge))
         body=QHBoxLayout();body.setSpacing(16);page.addLayout(body,1)
 
         side,left=panel(230);body.addWidget(side)
@@ -118,7 +118,7 @@ class Window(QMainWindow):
         self.controls=QVBoxLayout();self.controls.setSpacing(10);settings.addLayout(self.controls)
         settings.addStretch()
         settings.addWidget(button('Minimizar para a bandeja',self.hide))
-        self.tray=QSystemTrayIcon(self.windowIcon(),self);self.tray.setToolTip('LAN Webcam 0.4.1')
+        self.tray=QSystemTrayIcon(self.windowIcon(),self);self.tray.setToolTip('LAN Webcam 0.4.2')
         menu=QMenu(self);menu.addAction('Abrir LAN Webcam',self.restore);menu.addAction('Encerrar',self.close)
         self.tray.setContextMenu(menu);self.tray.activated.connect(lambda reason:self.restore() if reason==QSystemTrayIcon.ActivationReason.Trigger else None)
         self.tray.show()
@@ -264,14 +264,13 @@ def main():
     if '--check' in sys.argv:
         def verify_media():
             import av,cv2
-            from media import Effects,encode
+            from media import Effects
             fx=Effects()
             try:
                 image=cv2.resize(cv2.imread(str(ASSETS/'icon.png')),(1920,1080))
                 frame=av.VideoFrame.from_ndarray(image,format='bgr24').reformat(format='yuv420p')
                 for mode in (0,1,2):
-                    output=fx.process(frame.to_ndarray(format='rgb24'),mode)
-                    packet=encode(output)
+                    output,packet=fx.render(frame.to_ndarray(format='rgb24'),mode,True,0)
                     if len(packet)<=4 or bool(int.from_bytes(packet[:4],'little'))!=(mode==2):
                         raise ValueError('Invalid output')
                     if guard.usage()>=guard.SOFT:raise MemoryError()

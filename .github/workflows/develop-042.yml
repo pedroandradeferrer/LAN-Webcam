@@ -1,0 +1,62 @@
+name: Comparação Windows 0.4.2
+on:
+  push:
+    branches: ['develop/0.4.2']
+    paths: ['native/**', '.github/workflows/develop-042.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: a693e97cb248c0b59192c9e497d0f79ea91e6ffa
+          path: reference
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Identificar CPU e preparar ambiente
+        run: |
+          Get-CimInstance Win32_Processor | Format-List Name,NumberOfLogicalProcessors
+          python -m venv .tools/desktop
+          .tools/desktop/Scripts/python.exe -m pip install -r native/requirements.txt
+      - run: .tools/desktop/Scripts/python.exe -m unittest discover -s native/tests -v
+      - name: Gerar APK descartável
+        run: |
+          New-Item -ItemType Directory -Force native/.tools/mobile/out | Out-Null
+          ./native/android/deps.ps1
+          Set-Location $env:GITHUB_WORKSPACE
+          ./native/android/build.ps1
+          Set-Location $env:GITHUB_WORKSPACE
+          Copy-Item native/assets/LAN-Webcam-0.4.0.apk reference/native/assets/
+      - name: Referência 0.4.1
+        run: .tools/desktop/Scripts/python.exe -u reference/native/tests/transport.py
+      - name: Candidata 0.4.2
+        run: .tools/desktop/Scripts/python.exe -u native/tests/transport.py
+      - run: .tools/desktop/Scripts/python.exe native/desktop.py --check
+      - name: Empacotar sem APK
+        run: |
+          Remove-Item -LiteralPath native/assets/LAN-Webcam-0.4.0.apk
+          ./native/build.ps1
+      - name: Verificar executável
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath './LAN Webcam 0.4.2/LAN Webcam 0.4.2.exe' -ArgumentList '--check' -PassThru -Wait -WindowStyle Hidden
+          exit $p.ExitCode
