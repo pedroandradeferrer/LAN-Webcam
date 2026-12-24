@@ -1,0 +1,16 @@
+name: Interromper ensaio 51501397114
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/stop-51501397114.yml']
+permissions:
+  actions: write
+jobs:
+  stop:
+    if: github.repository == 'pedroandradeferrer/LAN-Webcam'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST repos/pedroandradeferrer/LAN-Webcam/actions/runs/51501397114/cancel
