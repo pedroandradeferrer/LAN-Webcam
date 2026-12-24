@@ -32,3 +32,7 @@ LanWebcamNative/
 **/pin
 **/obs
 **/key
+*.dpapi
+*.pfx.bak
+*.p12.bak
+*.keystore.bak
