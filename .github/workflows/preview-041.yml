@@ -1,0 +1,91 @@
+name: Prévia Windows 0.4.1
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/preview-041.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'pedroandradeferrer/LAN-Webcam'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a693e97cb248c0b59192c9e497d0f79ea91e6ffa
+          persist-credentials: false
+          sparse-checkout: native
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m venv .tools/desktop
+      - run: .tools/desktop/Scripts/python.exe -m pip install -r native/requirements.txt
+      - run: .tools/desktop/Scripts/python.exe -m unittest discover -s native/tests -v
+        timeout-minutes: 3
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Gerar APK temporário sem publicar assinatura
+        run: |
+          New-Item -ItemType Directory -Force native/.tools/mobile/out | Out-Null
+          ./native/android/deps.ps1
+          Set-Location $env:GITHUB_WORKSPACE
+          ./native/android/build.ps1
+      - run: .tools/desktop/Scripts/python.exe native/tests/transport.py
+        timeout-minutes: 2
+      - run: .tools/desktop/Scripts/python.exe native/desktop.py --check
+        timeout-minutes: 2
+      - name: Reservar APK temporário para o teste
+        run: Move-Item -LiteralPath native/assets/LAN-Webcam-0.4.0.apk -Destination "$env:RUNNER_TEMP/test.apk"
+      - run: ./native/build.ps1
+      - name: Iniciar e fechar receptor empacotado
+        timeout-minutes: 2
+        run: |
+          $process = Start-Process -FilePath './LAN Webcam 0.4.1/LAN Webcam 0.4.1.exe' -ArgumentList '--check' -PassThru -Wait -WindowStyle Hidden
+          exit $process.ExitCode
+
+      - name: Empacotar e conferir extração
+        run: |
+          $folder = 'LAN Webcam 0.4.1'
+          if (Get-ChildItem $folder -Recurse -File -Include *.apk,*.p12,*.dpapi,*.jks,*.key,*.log) { throw 'Unexpected asset' }
+          7z a -tzip 'LAN-Webcam-0.4.1-Windows-x64.zip' $folder
+          if ($LASTEXITCODE) { throw 'Zip failed' }
+          7z x 'LAN-Webcam-0.4.1-Windows-x64.zip' -ocheckzip
+          if ($LASTEXITCODE) { throw 'Extraction failed' }
+          $process = Start-Process -FilePath "./checkzip/$folder/$folder.exe" -ArgumentList '--check' -PassThru -Wait -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw 'Package check failed' }
+          $hash = (Get-FileHash 'LAN-Webcam-0.4.1-Windows-x64.zip').Hash.ToLowerInvariant()
+          "$hash  LAN-Webcam-0.4.1-Windows-x64.zip" | Set-Content SHA256.txt -Encoding ascii
+          Write-Output "PACKAGE_SHA256=$hash"
+        timeout-minutes: 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview-041
+          if-no-files-found: error
+          path: |
+            LAN-Webcam-0.4.1-Windows-x64.zip
+            SHA256.txt
+  preview:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-041
+      - name: Publicar prévia e conferir o download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256.txt
+          gh release create v0.4.1-preview LAN-Webcam-0.4.1-Windows-x64.zip SHA256.txt --prerelease --repo "$GITHUB_REPOSITORY" --target a693e97cb248c0b59192c9e497d0f79ea91e6ffa --title "LAN Webcam 0.4.1 • prévia Windows x64" --notes "Extraia a pasta inteira. Requer LAN Webcam 0.4.0 já instalado no Android. Executável sem assinatura digital. Ensaio anterior interrompido a pedido após 40 minutos completos em loopback. Validação com câmera física, GPU e OBS pendente."
+          mkdir verify
+          cd verify
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.4.1-preview/LAN-Webcam-0.4.1-Windows-x64.zip" -o LAN-Webcam-0.4.1-Windows-x64.zip
+          sha256sum -c ../SHA256.txt
