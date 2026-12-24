@@ -10,7 +10,7 @@ jobs:
   windows:
     if: github.repository == 'pedroandradeferrer/LAN-Webcam'
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 95
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
@@ -39,10 +39,48 @@ jobs:
         timeout-minutes: 2
       - run: .tools/desktop/Scripts/python.exe native/desktop.py --check
         timeout-minutes: 2
+      - name: Reservar APK temporário para o teste
+        run: Move-Item -LiteralPath native/assets/LAN-Webcam-0.4.0.apk -Destination "$env:RUNNER_TEMP/test.apk"
       - run: ./native/build.ps1
       - name: Iniciar e fechar receptor empacotado
         timeout-minutes: 2
         run: |
           $process = Start-Process -FilePath './LAN Webcam 0.4.1/LAN Webcam 0.4.1.exe' -ArgumentList '--check' -PassThru -Wait -WindowStyle Hidden
           exit $process.ExitCode
-
+      - name: Full HD por uma hora com alternância de efeitos
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[soak-041]')
+        timeout-minutes: 70
+        run: |
+          Move-Item -LiteralPath "$env:RUNNER_TEMP/test.apk" -Destination native/assets/LAN-Webcam-0.4.0.apk
+          .tools/desktop/Scripts/python.exe -u native/tests/transport.py --hour
+      - name: Preparar prévia portátil
+        if: success() && contains(github.event.head_commit.message, '[soak-041]')
+        run: |
+          $folder = 'LAN Webcam 0.4.1'
+          if (Get-ChildItem $folder -Recurse -File -Include *.apk,*.p12,*.dpapi,*.jks,*.pem,*.log) { throw 'Unexpected asset' }
+          Compress-Archive -LiteralPath $folder -DestinationPath LAN-Webcam-0.4.1-Windows-x64.zip
+          (Get-FileHash LAN-Webcam-0.4.1-Windows-x64.zip).Hash | Set-Content SHA256.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        if: success() && contains(github.event.head_commit.message, '[soak-041]')
+        with:
+          name: preview-041
+          if-no-files-found: error
+          path: |
+            LAN-Webcam-0.4.1-Windows-x64.zip
+            SHA256.txt
+            memory.csv
+  preview:
+    needs: windows
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push' && contains(github.event.head_commit.message, '[soak-041]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-041
+      - name: Publicar prévia após aprovação automática
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.4.1-preview LAN-Webcam-0.4.1-Windows-x64.zip SHA256.txt memory.csv --prerelease --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LAN Webcam 0.4.1 • prévia Windows x64" --notes "Extraia a pasta inteira. Requer Android LAN Webcam 0.4.0 já instalado. Binário sem assinatura. Teste automatizado em loopback com imagem de teste, sem validação física de câmera, OBS ou GPU."
