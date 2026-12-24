@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['native/**']
+    paths: ['native/**', '!native/**/*.md']
 permissions:
   contents: read
 jobs:
