@@ -275,7 +275,7 @@ class Engine:
             generation=self.generation
             send=bool(self.clients)
             def render(frame=frame,mode=mode,generation=generation,send=send):
-                return self.fx.render(frame.to_ndarray(format='rgb24'),mode,send,generation)
+                return self.fx.render(frame.to_ndarray(format='bgr24'),mode,send,generation)
             try:
                 image,packet=await aio.wait_for(self.loop.run_in_executor(self.pool,render),10)
                 if not self.video_fault and self.pc is pc and generation==self.generation:

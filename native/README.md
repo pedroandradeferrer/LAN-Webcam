@@ -1,6 +1,8 @@
-# LAN Webcam 0.4.1 • prévia nativa
+# LAN Webcam 0.4.2 • desenvolvimento
 
-**Em quarentena. Não abra o executável existente.** As correções estão no código-fonte e aguardam validação em Windows descartável. Mantenha a 0.3.4 como referência. As instruções abaixo destinam-se à validação isolada. 
+A referência é a [prévia 0.4.1](https://github.com/pedroandradeferrer/LAN-Webcam/releases/tag/v0.4.1-preview). Esta branch mantém o Android 0.4.0. O fluxo de comparação usa Windows hospedado e não publica binários.
+
+A saída JPEG usa BGR diretamente do PyAV. A prévia tem até 960 pixels no lado maior. O OBS recebe a resolução original e uma máscara de 256 × 256 em PNG quando o recorte está ativo. O filtro usa contraste local e suaviza pequenas variações entre quadros. A troca de modo, resolução ou sessão descarta o histórico. A imagem pública de teste permite medir o transporte, mas não comprova a qualidade do recorte em uma pessoa.
 
 ## Registro de falhas e proteção
 
@@ -32,7 +34,7 @@ O GitHub Actions utiliza Windows hospedado, loopback e Qt fora da tela. Gera um 
 
 ## Desenvolvimento
 
-Ambiente Windows Python 3.12 em ../.tools/desktop, dependências em requirements.txt. Execute os scripts a partir da raiz do projeto. Android usa JDK 25 e ferramentas em native/.tools/mobile. Crie native/.tools/mobile/out. Execute native/android/deps.ps1 em ambiente novo, depois native/android/build.ps1. Preserve a chave local para atualizações. Execute native/build.ps1 com o app fechado. O empacotamento substitui apenas a pasta de distribuição 0.4.1.
+Ambiente Windows Python 3.12 em ../.tools/desktop, dependências em requirements.txt. Execute os scripts a partir da raiz do projeto. Android usa JDK 25 e ferramentas em native/.tools/mobile. Crie native/.tools/mobile/out. Execute native/android/deps.ps1 em ambiente novo, depois native/android/build.ps1. Preserve a chave local para atualizações. Execute native/build.ps1 com o app fechado. O empacotamento substitui apenas a pasta de distribuição 0.4.2.
 
 Com o receptor nativo fechado execute native/tests/transport.py via Python do ambiente desktop. Testa PIN inválido, autorização, persistência, download, conexão da fonte e negociação ICE/DTLS sem mídia. native/tests/effects.py usa como argumento a captura de teste de referência local e verifica pixels específicos. A medição com câmera real ainda está pendente.
 

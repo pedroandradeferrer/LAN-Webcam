@@ -270,7 +270,7 @@ def main():
                 image=cv2.resize(cv2.imread(str(ASSETS/'icon.png')),(1920,1080))
                 frame=av.VideoFrame.from_ndarray(image,format='bgr24').reformat(format='yuv420p')
                 for mode in (0,1,2):
-                    output,packet=fx.render(frame.to_ndarray(format='rgb24'),mode,True,0)
+                    output,packet=fx.render(frame.to_ndarray(format='bgr24'),mode,True,0)
                     if len(packet)<=4 or bool(int.from_bytes(packet[:4],'little'))!=(mode==2):
                         raise ValueError('Invalid output')
                     if guard.usage()>=guard.SOFT:raise MemoryError()

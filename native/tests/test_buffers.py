@@ -10,18 +10,16 @@ class Buffers(unittest.TestCase):
         fx=Effects()
         try:
             for h,w in [(1080,1920),(1920,1080)]:
-                x=np.full((h,w,3),(200,60,20),np.uint8)
+                x=np.full((h,w,3),(20,60,200),np.uint8)
                 a,packet=fx.render(x,0,True,1)
-                scratch=fx.bgr
+                self.assertFalse(np.shares_memory(x,a))
                 fx.render(np.zeros_like(x),0,True,1)
-                self.assertIs(scratch,fx.bgr)
                 self.assertEqual(max(a.shape),960)
                 self.assertEqual(int(a[0,0,0]),200)
                 out=cv2.imdecode(np.frombuffer(packet[4:],np.uint8),1)
                 self.assertEqual(out.shape,x.shape)
                 self.assertAlmostEqual(int(out[0,0,2]),200,delta=4)
             self.assertIsNone(fx.render(x,0,False,1)[1])
-            self.assertIsNone(fx.bgr)
         finally:fx.close()
 
     def test_stability_and_fast_motion(self):
@@ -46,14 +44,18 @@ class Buffers(unittest.TestCase):
     def test_mask_protocol_and_reset(self):
         fx=Effects()
         try:
-            x=np.zeros((720,1280,3),np.uint8)
+            x=np.full((720,1280,3),(20,60,200),np.uint8)
+            scratch=fx.small
             preview,packet=fx.render(x,2,True,1)
             n=int.from_bytes(packet[:4],'little')
             self.assertGreater(n,0)
             mask=cv2.imdecode(np.frombuffer(packet[4+n:],np.uint8),0)
             self.assertEqual(mask.shape,(256,256))
             np.testing.assert_array_equal(preview[:,:,3],cv2.resize(mask,(960,540)))
+            np.testing.assert_array_equal(preview[0,0,:3],[200,60,20])
+            blur,_=fx.render(x,1,False,2)
+            np.testing.assert_allclose(blur[0,0,:3],[200,60,20],atol=1)
+            self.assertIs(scratch,fx.small)
             fx.reset()
             self.assertIsNone(fx.matte.previous)
-            self.assertIsNone(fx.bgr)
         finally:fx.close()

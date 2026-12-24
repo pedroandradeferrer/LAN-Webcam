@@ -31,10 +31,9 @@ class Effects:
         self.model=None
         self.matte=Matte()
         self.small=np.empty((256,256,3),np.uint8)
-        self.bgr=None
         self.key=None
 
-    def segment(self,rgb,mode):
+    def segment(self,rgb,mode,bgr=False):
         import mediapipe as mp
         if self.model is None:
             vision=mp.tasks.vision
@@ -42,6 +41,7 @@ class Effects:
                 base_options=mp.tasks.BaseOptions(model_asset_buffer=(ASSETS/'selfie.tflite').read_bytes()),
                 output_confidence_masks=True,output_category_mask=False))
         small=cv2.resize(rgb,(256,256),dst=self.small)
+        if bgr:small=cv2.cvtColor(small,cv2.COLOR_BGR2RGB)
         result=self.model.segment(mp.Image(image_format=mp.ImageFormat.SRGB,data=small))
         # MediaPipe may expose H x W x 1. Normalize before arithmetic to
         # prevent NumPy broadcasting a two-dimensional guide to H x W x W.
@@ -61,32 +61,37 @@ class Effects:
         a=cv2.resize(mask,size).astype('float32')/255
         return cv2.blendLinear(rgb,bg,a,1-a)
 
-    def render(self,rgb,mode,send,generation):
-        # Only the single media worker owns scratch buffers. Never return them.
-        key=(generation,mode,rgb.shape)
+    def render(self,bgr,mode,send,generation):
+        # PyAV provides BGR directly for JPEG. Only convert the small model
+        # input and the separate Qt preview to RGB.
+        key=(generation,mode,bgr.shape)
         if self.key!=key:
             self.key=key
             self.matte.previous=None
         mask=None
         if mode==2:
-            mask=self.segment(rgb,mode)
+            mask=self.segment(bgr,mode,bgr=True)
         elif mode:
-            rgb=self.process(rgb,mode)
-        packet=None
-        if send:
-            if self.bgr is None or self.bgr.shape!=rgb.shape:
-                self.bgr=np.empty(rgb.shape,np.uint8)
-            cv2.cvtColor(rgb,cv2.COLOR_RGB2BGR,dst=self.bgr)
-            packet=pack(self.bgr,mask)
-        else:self.bgr=None
-        h,w=rgb.shape[:2]
+            alpha=self.segment(bgr,mode,bgr=True)
+            size=bgr.shape[1],bgr.shape[0]
+            bg=cv2.resize(cv2.GaussianBlur(self.small,(25,25),7),size)
+            a=cv2.resize(alpha,size).astype('float32')/255
+            bgr=cv2.blendLinear(bgr,bg,a,1-a)
+            del bg,a,alpha
+        packet=pack(bgr,mask) if send else None
+        h,w=bgr.shape[:2]
         scale=min(1,960/max(h,w))
         if scale<1:
-            rgb=cv2.resize(rgb,(max(1,round(w*scale)),max(1,round(h*scale))))
-        return (overlay(rgb,mask) if mask is not None else rgb),packet
+            bgr=cv2.resize(bgr,(max(1,round(w*scale)),max(1,round(h*scale))))
+        if mask is None:
+            preview=cv2.cvtColor(bgr,cv2.COLOR_BGR2RGB)
+        else:
+            preview=cv2.cvtColor(bgr,cv2.COLOR_BGR2RGBA)
+            preview[:,:,3]=cv2.resize(mask,(preview.shape[1],preview.shape[0]))
+        return preview,packet
 
     def reset(self):
-        self.bgr=self.key=self.matte.previous=None
+        self.key=self.matte.previous=None
 
     def close(self):
         self.reset()
