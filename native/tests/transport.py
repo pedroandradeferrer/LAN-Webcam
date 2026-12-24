@@ -13,7 +13,7 @@ class IconTrack(VideoStreamTrack):
     async def recv(self):
         pts,base=await self.next_timestamp()
         if not hasattr(self,'image'):
-            self.image=cv2.resize(cv2.imread(str(ASSETS/'icon.png')),(1280,720))
+            self.image=cv2.resize(cv2.imread(str(ASSETS/'icon.png')),(1920,1080))
         frame=av.VideoFrame.from_ndarray(self.image,format='bgr24')
         frame.pts,frame.time_base=pts,base
         return frame
@@ -22,10 +22,13 @@ async def verify_video(client,s):
     async with client.ws_connect('http://127.0.0.1:8272/stream',origin='http://127.0.0.1:8272') as viewer:
         await viewer.send_str(s.keys.obs)
         while not s.clients:await asyncio.sleep(.01)
-        for mode in (0,1,2,0):
+        for mode in (0,1,2,0,1,2,0):
             await s.action('effect',mode)
             assert await viewer.receive_str()=='clear'
-            for _ in range(15):
+            started=s.loop.time()
+            count=0
+            peak=0
+            while s.loop.time()-started<8 or count<15:
                 while True:
                     await viewer.send_str('next')
                     packet=(await viewer.receive()).data
@@ -34,9 +37,11 @@ async def verify_video(client,s):
                 n=int.from_bytes(packet[:4],'little')
                 assert bool(n)==(mode==2)
                 image=cv2.imdecode(np.frombuffer(packet[4:4+n if n else None],np.uint8),1)
-                assert image.shape==(720,1280,3)
-                assert not s.video_fault and guard.usage()<guard.SOFT
-            print('720p mode',mode,'private MiB',guard.usage()//guard.MIB)
+                assert image.shape==(1080,1920,3)
+                count+=1
+                peak=max(peak,guard.usage())
+                assert not s.video_fault and peak<guard.SOFT
+            print('1080p mode',mode,'frames',count,'peak sampled MiB',peak//guard.MIB,'end MiB',guard.usage()//guard.MIB)
 
 async def exercise(s):
     await s.start()
@@ -97,7 +102,7 @@ async def exercise(s):
 with tempfile.TemporaryDirectory() as d:
     s=Engine('127.0.0.1/32',lambda k,v:print(k,v) if k=='error' else None,pathlib.Path(d))
     asyncio.set_event_loop(s.loop)
-    try:s.loop.run_until_complete(asyncio.wait_for(exercise(s),65))
+    try:s.loop.run_until_complete(asyncio.wait_for(exercise(s),100))
     finally:
         s.loop.run_until_complete(s.shutdown());s.loop.close()
         print((pathlib.Path(guard.log.handlers[0].baseFilename)).read_text(encoding='utf8')[-1800:])

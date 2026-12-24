@@ -261,7 +261,27 @@ def main():
     sys.excepthook=fail
     threading.excepthook=lambda args:fail(args.exc_type,args.exc_value,args.exc_traceback)
     if '--check' in sys.argv:
+        def verify_media():
+            import av,cv2
+            from media import Effects,encode
+            fx=Effects()
+            try:
+                image=cv2.resize(cv2.imread(str(ASSETS/'icon.png')),(1920,1080))
+                frame=av.VideoFrame.from_ndarray(image,format='bgr24').reformat(format='yuv420p')
+                for mode in (0,1,2):
+                    output=fx.process(frame.to_ndarray(format='rgb24'),mode)
+                    packet=encode(output)
+                    if len(packet)<=4 or bool(int.from_bytes(packet[:4],'little'))!=(mode==2):
+                        raise ValueError('Invalid output')
+                    if guard.usage()>=guard.SOFT:raise MemoryError()
+            finally:fx.close()
         def check():
+            try:verify_media()
+            except Exception as exc:
+                guard.record('check.media',exc)
+                w.close()
+                app.exit(2)
+                return
             failed=w.engine.video_fault or not w.thread.is_alive() or not w.engine.pin or w.grab().isNull()
             w.close()
             app.exit(int(failed or w.thread.is_alive()))
