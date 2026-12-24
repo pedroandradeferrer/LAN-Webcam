@@ -27,7 +27,8 @@ def protect():
     if _job is not None:return
     configure_log()
     import win32api,win32job
-    job=win32job.CreateJobObject(None,None)
+    import uuid
+    job=win32job.CreateJobObject(None,'LANWebcam-'+uuid.uuid4().hex)
     info=win32job.JobObjectExtendedLimitInformation
     limits=win32job.QueryInformationJobObject(job,info)
     flags=win32job.JOB_OBJECT_LIMIT_PROCESS_MEMORY|win32job.JOB_OBJECT_LIMIT_JOB_MEMORY

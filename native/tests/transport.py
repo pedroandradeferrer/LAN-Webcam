@@ -1,10 +1,42 @@
 import sys, tempfile, asyncio, pathlib, json, hashlib
 sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]))
-from desktop import networks
+import av, cv2, numpy as np
+from aiortc import VideoStreamTrack
+import guard
 from engine import Engine
 from aiohttp import ClientSession,Fingerprint
 from aiortc import RTCPeerConnection,RTCConfiguration,RTCSessionDescription
 from media import ASSETS
+
+class IconTrack(VideoStreamTrack):
+    """Send a public test image through the real local WebRTC connection."""
+    async def recv(self):
+        pts,base=await self.next_timestamp()
+        if not hasattr(self,'image'):
+            self.image=cv2.resize(cv2.imread(str(ASSETS/'icon.png')),(1280,720))
+        frame=av.VideoFrame.from_ndarray(self.image,format='bgr24')
+        frame.pts,frame.time_base=pts,base
+        return frame
+
+async def verify_video(client,s):
+    async with client.ws_connect('http://127.0.0.1:8272/stream',origin='http://127.0.0.1:8272') as viewer:
+        await viewer.send_str(s.keys.obs)
+        while not s.clients:await asyncio.sleep(.01)
+        for mode in (0,1,2,0):
+            await s.action('effect',mode)
+            assert await viewer.receive_str()=='clear'
+            for _ in range(15):
+                while True:
+                    await viewer.send_str('next')
+                    packet=(await viewer.receive()).data
+                    if isinstance(packet,bytes):break
+                    assert packet=='wait'
+                n=int.from_bytes(packet[:4],'little')
+                assert bool(n)==(mode==2)
+                image=cv2.imdecode(np.frombuffer(packet[4:4+n if n else None],np.uint8),1)
+                assert image.shape==(720,1280,3)
+                assert not s.video_fault and guard.usage()<guard.SOFT
+            print('720p mode',mode,'private MiB',guard.usage()//guard.MIB)
 
 async def exercise(s):
     await s.start()
@@ -30,7 +62,7 @@ async def exercise(s):
         token=(await ws.receive_json())['device']
         assert token
         pc=RTCPeerConnection(RTCConfiguration(iceServers=[]))
-        pc.addTransceiver('video',direction='sendonly')
+        pc.addTransceiver(IconTrack(),direction='sendonly')
         offer=await pc.createOffer()
         await pc.setLocalDescription(offer)
         await ws.send_json(dict(type='offer',sdp=offer.sdp))
@@ -43,7 +75,8 @@ async def exercise(s):
             if pc.connectionState=='connected':break
             await asyncio.sleep(.1)
         assert pc.connectionState=='connected',pc.connectionState
-        print('ICE + DTLS OK (sem mídia)')
+        print('ICE + DTLS OK')
+        await verify_video(client,s)
         await ws.close()
         await pc.close()
         for _ in range(50):
@@ -64,5 +97,7 @@ async def exercise(s):
 with tempfile.TemporaryDirectory() as d:
     s=Engine('127.0.0.1/32',lambda k,v:print(k,v) if k=='error' else None,pathlib.Path(d))
     asyncio.set_event_loop(s.loop)
-    try:s.loop.run_until_complete(asyncio.wait_for(exercise(s),25))
-    finally:s.loop.run_until_complete(s.shutdown());s.loop.close()
+    try:s.loop.run_until_complete(asyncio.wait_for(exercise(s),65))
+    finally:
+        s.loop.run_until_complete(s.shutdown());s.loop.close()
+        print((pathlib.Path(guard.log.handlers[0].baseFilename)).read_text(encoding='utf8')[-1800:])
