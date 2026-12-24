@@ -91,7 +91,7 @@ class Faults(unittest.IsolatedAsyncioTestCase):
     async def test_fail_closed_once(self):
         with tempfile.TemporaryDirectory() as folder:
             e = Engine.__new__(Engine)
-        e.generation = 0
+            e.generation = 0
             e.keys = SimpleNamespace(root=Path(folder))
             e.event = Mock()
             e.active = e.pending = None

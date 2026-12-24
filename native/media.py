@@ -43,7 +43,9 @@ class Effects:
                 output_confidence_masks=True,output_category_mask=False))
         small=cv2.resize(rgb,(256,256),dst=self.small)
         result=self.model.segment(mp.Image(image_format=mp.ImageFormat.SRGB,data=small))
-        confidence=result.confidence_masks[0].numpy_view()
+        # MediaPipe may expose H x W x 1. Normalize before arithmetic to
+        # prevent NumPy broadcasting a two-dimensional guide to H x W x W.
+        confidence=result.confidence_masks[0].numpy_view().reshape(256,256)
         if mode==2:
             return self.matte.refine(confidence,small)
         mask=np.clip((confidence-.23)*440,0,255).astype('uint8')
