@@ -1,8 +1,12 @@
-# LAN Webcam 0.4.2 • desenvolvimento
+# LAN Webcam 0.4.3
 
-A referência é a [prévia 0.4.1](https://github.com/pedroandradeferrer/LAN-Webcam/releases/tag/v0.4.1-preview). Esta branch mantém o Android 0.4.0. O fluxo de comparação usa Windows hospedado e não publica binários.
+[Baixar a prévia para Windows x64](https://github.com/pedroandradeferrer/LAN-Webcam/releases/tag/v0.4.3-preview) · [Próximas versões](../docs/roadmap.md)
 
-A saída JPEG usa BGR diretamente do PyAV. A prévia tem até 960 pixels no lado maior. O OBS recebe a resolução original e uma máscara de 256 × 256 em PNG quando o recorte está ativo. O filtro usa contraste local e suaviza pequenas variações entre quadros. A troca de modo, resolução ou sessão descarta o histórico. A imagem pública de teste permite medir o transporte, mas não comprova a qualidade do recorte em uma pessoa.
+Extraia a pasta inteira. Abra o receptor e conecte o LAN Webcam 0.4.0 no Android. O ZIP não inclui APK.
+
+Se a fila de vídeo encher, o receptor descarta o atraso e pede uma imagem completa ao celular. Se o vídeo não voltar em dez segundos, o receptor encerra a sessão e limpa a imagem no OBS. Toque em Conectar no celular. A fonte do OBS e a autorização salva permanecem válidas.
+
+Ao atingir 560 MiB, o receptor pausa as conexões até o consumo cair abaixo de 480 MiB. O limite rígido de 768 MiB continua ativo. Se o receptor indicar falha crítica, encerre o aplicativo e consulte o log.
 
 ## Registro de falhas e proteção
 
@@ -34,7 +38,7 @@ O GitHub Actions utiliza Windows hospedado, loopback e Qt fora da tela. Gera um 
 
 ## Desenvolvimento
 
-Ambiente Windows Python 3.12 em ../.tools/desktop, dependências em requirements.txt. Execute os scripts a partir da raiz do projeto. Android usa JDK 25 e ferramentas em native/.tools/mobile. Crie native/.tools/mobile/out. Execute native/android/deps.ps1 em ambiente novo, depois native/android/build.ps1. Preserve a chave local para atualizações. Execute native/build.ps1 com o app fechado. O empacotamento substitui apenas a pasta de distribuição 0.4.2.
+Ambiente Windows Python 3.12 em ../.tools/desktop, dependências em requirements.txt. Execute os scripts a partir da raiz do projeto. Android usa JDK 25 e ferramentas em native/.tools/mobile. Crie native/.tools/mobile/out. Execute native/android/deps.ps1 em ambiente novo, depois native/android/build.ps1. Preserve a chave local para atualizações. Execute native/build.ps1 com o app fechado. O empacotamento substitui apenas a pasta de distribuição 0.4.3.
 
 O fluxo develop-042 compara a referência e a candidata em processos separados. measure.py mede a etapa de mídia em memória privada após cada quadro, sem Qt ou rede. transport.py inclui emissor, receptor e consumidor da saída na mesma máquina, valida autenticação, reconexão e vídeo Full HD. Execute apenas em Windows descartável na nuvem.
 

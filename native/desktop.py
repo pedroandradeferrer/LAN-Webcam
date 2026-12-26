@@ -193,7 +193,13 @@ class Window(QMainWindow):
             self.controls.addWidget(ctrl)
 
     def update_event(self,name,data):
-        if name=='pin':
+        if name=='pause':
+            self.pin.setText('—')
+            self.badge.setText('Aguardando memória')
+            self.alert('Conexões pausadas. O receptor volta a ficar disponível abaixo de 480 MiB.')
+            self.fixed.setEnabled(False);self.renew.setEnabled(False)
+        elif name=='pin':
+            self.fixed.setEnabled(True);self.renew.setEnabled(True)
             pin,fixed,trust=data;self.fixed.setChecked(fixed);self.pin.setText(pin)
             self.timerLabel.setText('PIN PERMANENTE' if fixed else 'PIN')
             self.forget.setVisible(trust)

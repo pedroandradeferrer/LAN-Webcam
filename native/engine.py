@@ -4,6 +4,7 @@ from pathlib import Path
 from aiohttp import web, WSMsgType
 import aioice.ice
 from aiortc import RTCPeerConnection, RTCConfiguration, RTCSessionDescription
+from aiortc.mediastreams import MediaStreamError
 from aiortc.sdp import candidate_from_sdp
 from av import AudioResampler
 from media import ASSETS, Effects
@@ -32,6 +33,8 @@ class Engine:
         self.clients=set()
         self.active=self.pending=self.pc=self.latest=self.transport=None
         self.video_fault=False
+        self.memory_pause=False
+        self.disconnecting=None
         self.tracks=set()
         self.runners=[]
         self.worker=self.monitor=None
@@ -61,6 +64,7 @@ class Engine:
         except Exception as exc:await self.stop_video(exc,'command')
 
     async def _action(self,cmd,value):
+        if self.memory_pause:return
         if cmd=='renew':self.renew()
         if cmd=='fixed':
             self.keys.fixed='' if self.keys.fixed else str(100000+secrets.randbelow(900000))
@@ -100,7 +104,7 @@ class Engine:
             now=time.monotonic()
             resume=bool(self.keys.trust) and secrets.compare_digest(self.keys.trust,hashlib.sha256(token.encode()).hexdigest())
             reason=None
-            if self.video_fault or self.closing:reason=b'busy'
+            if self.video_fault or self.memory_pause or self.closing:reason=b'busy'
             elif self.active:reason=b'busy'
             elif not resume:
                 if now<self.retry:reason=b'slow'
@@ -129,7 +133,7 @@ class Engine:
             await ws.send_json(dict(type='ready',device=device))
             candidates=0
             async for item in ws:
-                if self.video_fault:break
+                if self.video_fault or self.disconnecting is ws:break
                 if item.type==WSMsgType.ERROR:raise ws.exception() or ConnectionError()
                 if item.type!=WSMsgType.TEXT:break
                 m=json.loads(item.data)
@@ -156,7 +160,10 @@ class Engine:
                 self.event('end',None)
                 await self.blank()
                 self.active=None
-                if not self.video_fault and not self.closing:self.renew()
+                if self.disconnecting is ws:self.disconnecting=None
+                if not self.video_fault and not self.closing:
+                    if self.memory_pause:self.event('pause',None)
+                    else:self.renew()
         return ws
 
     async def offer(self,ws,sdp):
@@ -209,7 +216,7 @@ class Engine:
             audio=AudioResampler(format='s16',layout='mono',rate=48000) if track.kind=='audio' else None
             while self.pc is pc:
                 f=await aio.wait_for(track.recv(),20) if audio is None else await track.recv()
-                if self.pc is not pc or self.video_fault:return
+                if self.pc is not pc or self.video_fault or self.disconnecting is self.active:return
                 if track.kind=='audio':
                     if self.clients:
                         for block in audio.resample(f):
@@ -236,13 +243,15 @@ class Engine:
                     count=0;start=time.monotonic()
         except Exception as exc:
             if self.pc is pc and self.active and not self.active.closed:
-                await self.stop_video(exc,'receive.'+track.kind)
+                if isinstance(exc,(TimeoutError,ConnectionError)) or isinstance(exc,MediaStreamError):
+                    await self.disconnect_session('receive.'+track.kind)
+                else:await self.stop_video(exc,'receive.'+track.kind)
 
     async def cleanup(self,operation,stage):
         try:await aio.wait_for(operation,2)
         except Exception as exc:
             guard.record(stage,exc)
-            if stage=='peer.close' and not self.video_fault:await self.stop_video(exc,stage)
+            if stage in ('peer.close','buffers.reset') and not self.video_fault:await self.stop_video(exc,stage)
 
     async def release_media(self):
         self.generation+=1
@@ -256,6 +265,21 @@ class Engine:
         if pc:
             await self.cleanup(pc.close(),'peer.close')
             await self.cleanup(self.loop.run_in_executor(self.pool,self.fx.reset),'buffers.reset')
+
+    async def disconnect_session(self,reason):
+        # phone() owns cleanup. Keep the listener, OBS clients and credentials.
+        ws=self.active
+        if not ws or self.disconnecting is ws or self.video_fault:return
+        self.disconnecting=ws
+        self.generation+=1
+        self.latest=self.packet=None
+        guard.log.warning('session.end reason=%s',reason)
+        if self.pending and not self.pending.done():self.pending.set_result(0)
+        if not self.memory_pause:
+            self.event('error','Transmissão interrompida. Reconecte pelo celular.')
+        if not ws.closed:
+            await self.cleanup(ws.send_json(dict(type='terminate')),'phone.notify')
+            await self.cleanup(ws.close(),'phone.close')
 
     async def stop_video(self,exc,stage='video'):
         if self.video_fault:return
@@ -285,9 +309,17 @@ class Engine:
                 if sample%60==0:
                     guard.log.info('private_mib=%d tracks=%d viewers=%d',size//guard.MIB,len(self.tracks),len(self.clients))
                 sample+=1
-                if size>=guard.SOFT:
-                    guard.log.error('private_mib=%d',size//guard.MIB)
-                    raise MemoryError(size//guard.MIB)
+                if size>=guard.SOFT and not self.memory_pause:
+                    self.memory_pause=True
+                    guard.log.warning('memory.pause private_mib=%d',size//guard.MIB)
+                    self.latest=self.packet=None
+                    self.event('pause',None)
+                    await self.disconnect_session('memory.soft')
+                elif self.memory_pause and self.active is None and size<480*guard.MIB:
+                    self.memory_pause=False
+                    guard.log.info('memory.resume private_mib=%d',size//guard.MIB)
+                    self.renew()
+                    self.event('error','Memória liberada. Reconecte pelo celular.')
             except Exception as exc:
                 await self.stop_video(exc,'memory')
                 return
@@ -297,8 +329,7 @@ class Engine:
                     guard.log.info('decoder depth=%d high=%d worker_ms=%.1f recovered=%d',
                                    buf.qsize(),buf.high,buf.worker_ms,buf.recovered)
                 if buf.since is not None and time.monotonic()-buf.since>=10:
-                    await self.stop_video(TimeoutError(),'decoder.recovery')
-                    return
+                    await self.disconnect_session('decoder.recovery')
             await aio.sleep(.5)
 
     async def frames(self):

@@ -9,7 +9,7 @@ baseline='--baseline' in sys.argv
 if baseline:
     sys.path.insert(0,str(Path('reference/native').resolve()))
     import engine,guard
-from transport import exercise,Engine,guard
+from transport import exercise,Engine,guard,stream
 
 pause=threading.Event()
 resume=threading.Event()
@@ -29,7 +29,7 @@ async def until(condition):
     async with asyncio.timeout(7):
         while not condition():await asyncio.sleep(.01)
 
-async def probe(client,s,ws,pc,source):
+async def probe(client,s,ws,pc,source,token,connect,codec):
     server=s.pc
     receiver=server.getReceivers()[0]
     q=receiver._RTCRtpReceiver__decoder_queue
@@ -83,6 +83,30 @@ async def probe(client,s,ws,pc,source):
                           'depth',q.high,'drops',q.dropped,'MiB',guard.usage()//guard.MIB)
                 assert 1500<=rates[-1]<10000 and rates[-1]==s.effective_rate
                 assert min(rates)>=1500
+            # Withhold keyframes for longer than the recovery window.
+            with patch('queues04.is_keyframe',return_value=False):
+                resume.clear()
+                pause.set()
+                try:await until(lambda:q.overflows>=5)
+                finally:resume.set()
+                async with asyncio.timeout(18):
+                    while s.active is not None:await asyncio.sleep(.05)
+            assert not s.video_fault and s.pc is None and not s.tracks
+            assert s.monitor and not s.monitor.done() and not viewer.closed
+            assert await viewer.receive_str(timeout=3)=='clear'
+            again=await connect(token)
+            assert (await again.receive_json())['type']=='ready'
+            newpc,_=await stream(again,codec)
+            try:
+                await until(lambda:s.packet is not None)
+                await viewer.send_str('next')
+                packet=await viewer.receive_bytes(timeout=3)
+                assert cv2.imdecode(np.frombuffer(packet[4:],np.uint8),1).shape==(1080,1920,3)
+                assert s.pc is not server and s.active and not s.video_fault
+                print('REJOIN OK',codec,'same receiver and OBS viewer, fresh 1080p')
+            finally:
+                await again.close()
+                await newpc.close()
     finally:
         resume.set()
         reader.cancel()

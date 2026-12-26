@@ -84,23 +84,28 @@ class Faults(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(q.get_nowait(), 99)
             self.assertIsNone(q.get_nowait())
 
-    async def test_watch_stops_at_threshold(self):
-        e = Engine.__new__(Engine)
-        e.generation = 0
-        e.active = e.pending = e.pc = None
-        e.clients = set()
-        e.tracks = set()
-        e.event = Mock()
-        e.video_fault = False
-        e.latest, e.packet = object(), b"old"
-        with patch.object(guard, "usage", side_effect=[guard.SOFT - 1, guard.SOFT]) as usage:
-            with self.assertLogs(guard.log, "ERROR") as captured:
-                await asyncio.wait_for(e.watch(), 3)
-        self.assertEqual(usage.call_count, 2)
-        self.assertTrue(e.video_fault)
-        self.assertIsNone(e.latest)
-        self.assertIsNone(e.packet)
-        self.assertIn("stage=memory exception=MemoryError", " ".join(captured.output))
+    async def test_pause_then_resume(self):
+        e=Engine.__new__(Engine)
+        e.active=e.pending=e.pc=e.video_queue=None
+        e.clients=e.tracks=set()
+        e.event=Mock()
+        e.renew=Mock()
+        e.video_fault=e.memory_pause=False
+        e.latest,e.packet=object(),b'old'
+        with patch.object(guard,'usage',side_effect=[guard.SOFT,500*guard.MIB,479*guard.MIB]):
+            task=asyncio.create_task(e.watch())
+            try:
+                await asyncio.sleep(.65)
+                self.assertTrue(e.memory_pause)
+                self.assertIsNone(e.packet)
+                e.renew.assert_not_called()
+                await asyncio.sleep(.6)
+                self.assertFalse(e.memory_pause)
+                self.assertFalse(e.video_fault)
+                e.renew.assert_called_once()
+            finally:
+                task.cancel()
+                await asyncio.gather(task,return_exceptions=True)
 
     async def test_fail_closed_once(self):
         with tempfile.TemporaryDirectory() as folder:

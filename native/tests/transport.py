@@ -80,6 +80,29 @@ async def drain(ws):
     async for msg in ws:
         if msg.type.name=='ERROR':raise ConnectionError()
 
+async def stream(ws,codec):
+    pc=RTCPeerConnection(RTCConfiguration(iceServers=[]))
+    source=IconTrack()
+    transceiver=pc.addTransceiver(source,direction='sendonly')
+    if codec:
+        from aiortc import RTCRtpSender
+        transceiver.setCodecPreferences([c for c in RTCRtpSender.getCapabilities('video').codecs
+                                        if c.mimeType=='video/'+codec])
+    offer=await pc.createOffer()
+    await pc.setLocalDescription(offer)
+    await ws.send_json(dict(type='offer',sdp=offer.sdp))
+    for line in pc.localDescription.sdp.splitlines():
+        if line.startswith('a=candidate:'):await ws.send_json(dict(type='ice',candidate=line[2:]))
+    answer=await ws.receive_json()
+    assert answer['type']=='answer',answer['type']
+    await pc.setRemoteDescription(RTCSessionDescription(answer['sdp'],'answer'))
+    for i in range(80):
+        if pc.connectionState=='connected':break
+        await asyncio.sleep(.1)
+    assert pc.connectionState=='connected',pc.connectionState
+    print('ICE + DTLS OK')
+    return pc,source
+
 async def exercise(s,probe=None,codec=None):
     await s.start()
     base=f'https://{s.ip}:8273'
@@ -103,28 +126,9 @@ async def exercise(s,probe=None,codec=None):
         await s.action('accept',2)
         token=(await ws.receive_json())['device']
         assert token
-        pc=RTCPeerConnection(RTCConfiguration(iceServers=[]))
-        source=IconTrack()
-        transceiver=pc.addTransceiver(source,direction='sendonly')
-        if codec:
-            from aiortc import RTCRtpSender
-            transceiver.setCodecPreferences([c for c in RTCRtpSender.getCapabilities('video').codecs
-                                            if c.mimeType=='video/'+codec])
-        offer=await pc.createOffer()
-        await pc.setLocalDescription(offer)
-        await ws.send_json(dict(type='offer',sdp=offer.sdp))
-        for line in pc.localDescription.sdp.splitlines():
-            if line.startswith('a=candidate:'):await ws.send_json(dict(type='ice',candidate=line[2:]))
-        answer=await ws.receive_json()
-        assert answer['type']=='answer',answer['type']
-        await pc.setRemoteDescription(RTCSessionDescription(answer['sdp'],'answer'))
-        for i in range(80):
-            if pc.connectionState=='connected':break
-            await asyncio.sleep(.1)
-        assert pc.connectionState=='connected',pc.connectionState
-        print('ICE + DTLS OK')
+        pc,source=await stream(ws,codec)
         if probe:
-            try:await probe(client,s,ws,pc,source)
+            try:await probe(client,s,ws,pc,source,token,connect,codec)
             finally:
                 await ws.close()
                 await pc.close()

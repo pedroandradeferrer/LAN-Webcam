@@ -68,3 +68,47 @@ jobs:
           $p = Start-Process -FilePath './LAN Webcam 0.4.3/LAN Webcam 0.4.3.exe' -ArgumentList '--check' -PassThru -Wait -WindowStyle Hidden
           Get-Content "$env:LOCALAPPDATA/LanWebcamNative/receiver.log" -Tail 12 | Select-String 'private_mib|stage='
           exit $p.ExitCode
+      - name: Empacotar e conferir extração
+        if: matrix.os == 'windows-2022' && github.event.head_commit.message == 'Prévia v0.4.3'
+        run: |
+          $folder = 'LAN Webcam 0.4.3'
+          if (Get-ChildItem $folder -Recurse -File -Include *.apk,*.p12,*.dpapi,*.jks,*.key,*.log) { throw 'Unexpected asset' }
+          7z a -tzip 'LAN-Webcam-0.4.3-Windows-x64.zip' $folder
+          if ($LASTEXITCODE) { throw 'Zip failed' }
+          7z x 'LAN-Webcam-0.4.3-Windows-x64.zip' -ocheckzip
+          if ($LASTEXITCODE) { throw 'Extraction failed' }
+          $process = Start-Process -FilePath "./checkzip/$folder/$folder.exe" -ArgumentList '--check' -PassThru -Wait -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw 'Package check failed' }
+          $hash = (Get-FileHash 'LAN-Webcam-0.4.3-Windows-x64.zip').Hash.ToLowerInvariant()
+          "$hash  LAN-Webcam-0.4.3-Windows-x64.zip" | Set-Content SHA256.txt -Encoding ascii
+          Write-Output "PACKAGE_SHA256=$hash"
+        timeout-minutes: 4
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-2022' && github.event.head_commit.message == 'Prévia v0.4.3'
+        with:
+          name: preview-043
+          if-no-files-found: error
+          path: |
+            LAN-Webcam-0.4.3-Windows-x64.zip
+            SHA256.txt
+  preview:
+    needs: compare
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop/0.4.3' && github.event.head_commit.message == 'Prévia v0.4.3'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview-043
+      - name: Publicar prévia e conferir o download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256.txt
+          gh release create v0.4.3-preview LAN-Webcam-0.4.3-Windows-x64.zip SHA256.txt --prerelease --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "LAN Webcam 0.4.3 • prévia Windows x64" --notes "Recuperação automática após atrasos no vídeo. Se a imagem não voltar em 10 segundos, reconecte pelo celular sem fechar o receptor. Redução do bitrate em congestionamentos repetidos. Requer Android LAN Webcam 0.4.0 já instalado. Extraia o ZIP inteiro. Executável sem assinatura digital."
+          mkdir verify
+          cd verify
+          curl -fsSL --retry 4 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.4.3-preview/LAN-Webcam-0.4.3-Windows-x64.zip" -o LAN-Webcam-0.4.3-Windows-x64.zip
+          sha256sum -c ../SHA256.txt
