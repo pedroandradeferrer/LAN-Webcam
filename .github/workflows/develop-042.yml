@@ -40,6 +40,20 @@ jobs:
       - run: .tools/desktop/Scripts/python.exe -m unittest discover -s native/tests -v
       - run: .tools/desktop/Scripts/python.exe native/tests/measure.py reference/native
       - run: .tools/desktop/Scripts/python.exe native/tests/measure.py native
+      - name: Comparar reservas na abertura sem celular
+        env:
+          OPENBLAS_NUM_THREADS: '16'
+        run: |
+          foreach ($entry in @('reference/native/desktop.py','native/desktop.py')) {
+            Write-Output "PROBE $entry"
+            $log = Join-Path $env:LOCALAPPDATA 'LanWebcamNative/receiver.log'
+            $before = if (Test-Path $log) { (Get-Content $log).Count } else { 0 }
+            $p = Start-Process -FilePath .tools/desktop/Scripts/python.exe -ArgumentList $entry,'--check' -PassThru -Wait -WindowStyle Hidden
+            Get-Content $log | Select-Object -Skip $before | Select-String 'private_mib|stage='
+            Write-Output "PROBE exit=$($p.ExitCode)"
+            if ($entry -eq 'native/desktop.py' -and $p.ExitCode -ne 0) { throw 'Startup failed' }
+          }
+        timeout-minutes: 2
       - name: Gerar APK descartável
         run: |
           New-Item -ItemType Directory -Force native/.tools/mobile/out | Out-Null
@@ -58,7 +72,11 @@ jobs:
           Remove-Item -LiteralPath native/assets/LAN-Webcam-0.4.0.apk
           ./native/build.ps1
       - name: Verificar executável
+        env:
+          QT_QPA_PLATFORM: windows
+          OPENBLAS_NUM_THREADS: '16'
         timeout-minutes: 2
         run: |
           $p = Start-Process -FilePath './LAN Webcam 0.4.2/LAN Webcam 0.4.2.exe' -ArgumentList '--check' -PassThru -Wait -WindowStyle Hidden
+          Get-Content "$env:LOCALAPPDATA/LanWebcamNative/receiver.log" -Tail 12 | Select-String 'private_mib|stage='
           exit $p.ExitCode

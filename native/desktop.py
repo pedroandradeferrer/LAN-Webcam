@@ -1,14 +1,22 @@
 import sys, time, threading, json, ipaddress, os
 import guard
-if __name__=='__main__':guard.bootstrap()
+if __name__=='__main__':
+    guard.bootstrap()
+    # Limit numerical worker pools in this process before loading NumPy.
+    for key in ('OPENBLAS_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREADS','BLIS_NUM_THREADS'):
+        os.environ[key]='1'
+    guard.checkpoint('bootstrap')
 import ifaddr,qrcode
 from PySide6.QtCore import Qt,Signal,QTimer,QObject,QLockFile,QStandardPaths
 from PySide6.QtGui import QPixmap,QImage,QIcon,QAction
 from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QFrame,QLabel,QPushButton,
     QCheckBox,QSlider,QComboBox,QVBoxLayout,QHBoxLayout,QScrollArea,QSystemTrayIcon,
     QMenu,QMessageBox,QInputDialog,QSizePolicy)
+guard.checkpoint('qt')
 from media import ASSETS
+guard.checkpoint('media')
 from engine import Engine
+guard.checkpoint('webrtc')
 
 def label(text='',style='',wrap=False):
     w=QLabel(text);w.setTextFormat(Qt.PlainText);w.setObjectName(style);w.setWordWrap(wrap)
@@ -252,7 +260,9 @@ def main():
     if len(choices)>1:
         cidr,ok=QInputDialog.getItem(None,'Rede local','Escolha o IP do PC',choices,0,False)
         if not ok:return
+    guard.checkpoint('application')
     w=Window(cidr);w.show()
+    guard.checkpoint('window')
     watchdog=guard.supervise(w.engine.loop) if not w.engine.loop.is_closed() else None
     def fail(kind,error,tb):
         guard.record('desktop',error)
@@ -276,7 +286,11 @@ def main():
                     if guard.usage()>=guard.SOFT:raise MemoryError()
             finally:fx.close()
         def check():
-            try:verify_media()
+            try:
+                guard.checkpoint('idle')
+                if w.engine.video_fault or guard.usage()>=guard.SOFT:raise MemoryError()
+                verify_media()
+                guard.checkpoint('effects')
             except Exception as exc:
                 guard.record('check.media',exc)
                 w.close()
@@ -285,7 +299,7 @@ def main():
             failed=w.engine.video_fault or not w.thread.is_alive() or not w.engine.pin or w.grab().isNull()
             w.close()
             app.exit(int(failed or w.thread.is_alive()))
-        QTimer.singleShot(2500,check)
+        QTimer.singleShot(10000,check)
     result=app.exec()
     if w.thread.is_alive():
         w.thread.join(8)

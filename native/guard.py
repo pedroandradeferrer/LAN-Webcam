@@ -90,3 +90,7 @@ def supervise(loop):
         raise
     threading.Thread(target=monitor,daemon=True,name='receiver-watchdog').start()
     return done
+
+def checkpoint(stage):
+    if _job is not None:
+        log.info('startup_stage=%s private_mib=%d',stage,usage()//MIB)

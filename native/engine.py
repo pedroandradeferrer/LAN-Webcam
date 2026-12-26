@@ -238,7 +238,11 @@ class Engine:
         self.video_fault=True
         self.latest=self.packet=None
         guard.record(stage,exc)
-        try:self.event("fault","Vídeo bloqueado • "+type(exc).__name__)
+        message="Vídeo bloqueado • "+type(exc).__name__
+        if stage=='memory' and isinstance(exc,MemoryError) and exc.args:
+            state='antes da conexão' if self.active is None else 'durante a conexão'
+            message=f'Limite preventivo de memória {state} ({exc.args[0]} de {guard.SOFT//guard.MIB} MiB)'
+        try:self.event("fault",message)
         except Exception as err:guard.record('fault.ui',err)
         if self.pending and not self.pending.done():self.pending.set_result(0)
         ws=self.active
@@ -259,7 +263,7 @@ class Engine:
                 sample+=1
                 if size>=guard.SOFT:
                     guard.log.error('private_mib=%d',size//guard.MIB)
-                    raise MemoryError()
+                    raise MemoryError(size//guard.MIB)
             except Exception as exc:
                 await self.stop_video(exc,'memory')
                 return
