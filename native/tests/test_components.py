@@ -116,7 +116,7 @@ class Faults(unittest.IsolatedAsyncioTestCase):
             e.active = e.pending = None
             e.clients = set()
             e.tracks = set()
-            e.video_fault = False
+            e.video_fault = e.memory_pause = False
             e.latest, e.packet, e.pc = object(), b"previous", None
             await e.action("stop")
             with self.assertLogs(guard.log, "ERROR") as captured:
