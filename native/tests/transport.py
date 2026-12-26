@@ -80,7 +80,7 @@ async def drain(ws):
     async for msg in ws:
         if msg.type.name=='ERROR':raise ConnectionError()
 
-async def exercise(s):
+async def exercise(s,probe=None,codec=None):
     await s.start()
     base=f'https://{s.ip}:8273'
     ssl=Fingerprint(bytes.fromhex(s.keys.fingerprint))
@@ -104,7 +104,12 @@ async def exercise(s):
         token=(await ws.receive_json())['device']
         assert token
         pc=RTCPeerConnection(RTCConfiguration(iceServers=[]))
-        pc.addTransceiver(IconTrack(),direction='sendonly')
+        source=IconTrack()
+        transceiver=pc.addTransceiver(source,direction='sendonly')
+        if codec:
+            from aiortc import RTCRtpSender
+            transceiver.setCodecPreferences([c for c in RTCRtpSender.getCapabilities('video').codecs
+                                            if c.mimeType=='video/'+codec])
         offer=await pc.createOffer()
         await pc.setLocalDescription(offer)
         await ws.send_json(dict(type='offer',sdp=offer.sdp))
@@ -118,6 +123,12 @@ async def exercise(s):
             await asyncio.sleep(.1)
         assert pc.connectionState=='connected',pc.connectionState
         print('ICE + DTLS OK')
+        if probe:
+            try:await probe(client,s,ws,pc,source)
+            finally:
+                await ws.close()
+                await pc.close()
+            return
         reader=asyncio.create_task(drain(ws))
         try:await verify_video(client,s,ws)
         finally:
@@ -143,10 +154,13 @@ async def exercise(s):
         assert (await rejected.receive()).data==1008
         print('Bloqueio após falha OK')
 
-with tempfile.TemporaryDirectory() as d:
+if __name__=='__main__':
+    temp=tempfile.TemporaryDirectory()
+    d=temp.name
     s=Engine('127.0.0.1/32',lambda k,v:print(k,v) if k=='error' else None,pathlib.Path(d))
     asyncio.set_event_loop(s.loop)
     try:s.loop.run_until_complete(asyncio.wait_for(exercise(s),4000 if HOUR else 100))
     finally:
         s.loop.run_until_complete(s.shutdown());s.loop.close()
         print((pathlib.Path(guard.log.handlers[0].baseFilename)).read_text(encoding='utf8')[-1800:])
+        temp.cleanup()

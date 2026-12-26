@@ -39,6 +39,8 @@ class Engine:
         self.errors=0
         self.retry=0
         self.rate=10000
+        self.video_queue=None
+        self.effective_rate=self.rate
         self.pin=''
         self.deadline=0
         self.packet=None
@@ -75,7 +77,7 @@ class Engine:
             self.effect=value
             self.latest=self.packet=None
             await self.blank()
-        if cmd=='rate':self.rate=value
+        if cmd=='rate':self.rate=self.effective_rate=value
         ws=self.active
         if not ws:return
         if cmd=='stop':
@@ -161,13 +163,25 @@ class Engine:
         media=[l for l in sdp.splitlines() if l.startswith('m=')]
         if len(media)>2 or sum(l.startswith('m=video ') for l in media)!=1 or any(not l.startswith(('m=video ','m=audio ')) for l in media) or 'a=candidate:' in sdp:raise ValueError()
         self.mid=next(l[6:] for l in sdp.splitlines() if l.startswith('a=mid:'))
+        self.effective_rate=self.rate
         pc=self.pc=RTCPeerConnection(RTCConfiguration(iceServers=[]))
         @pc.on('track')
         def track(t):
-            def overflow():
-                if self.pc is pc:aio.create_task(self.stop_video(BufferError(),'decoder.queue'))
-            queues04.install(pc,t,overflow)
-            task=aio.create_task(self.receive(t,pc))
+            def overflow(buffer):
+                if self.pc is not pc or t.kind!='video' or self.video_fault:return
+                self.generation+=1
+                self.latest=self.packet=None
+                self.event('stats','Recuperando vídeo…')
+                if len(buffer.recent) in (2,4,6):
+                    lower=max(1500,int(self.effective_rate*.65))
+                    if lower<self.effective_rate:
+                        self.effective_rate=lower
+                        task=aio.create_task(self.reduce_rate(ws,pc,lower))
+                        self.tracks.add(task)
+                        task.add_done_callback(self.tracks.discard)
+            buffer=queues04.install(pc,t,overflow)
+            if t.kind=='video':self.video_queue=buffer
+            task=aio.create_task(self.receive(t,pc,buffer))
             self.tracks.add(task)
             task.add_done_callback(self.tracks.discard)
         @pc.on('connectionstatechange')
@@ -181,7 +195,14 @@ class Engine:
         await ws.send_json(dict(type='answer',sdp=pc.localDescription.sdp))
         await ws.send_json(dict(type='profile',rate=self.rate))
 
-    async def receive(self,track,pc):
+    async def reduce_rate(self,ws,pc,rate):
+        if self.pc is not pc or rate!=self.effective_rate:return
+        try:
+            await aio.wait_for(ws.send_json(dict(type='profile',rate=rate)),2)
+            guard.log.info('decoder.rate target_kbps=%d',rate)
+        except (ConnectionError,TimeoutError) as exc:guard.record('decoder.rate',exc)
+
+    async def receive(self,track,pc,buffer):
         start=time.monotonic()
         count=0
         try:
@@ -205,11 +226,13 @@ class Engine:
                 if min(f.width,f.height)<=0 or max(f.width,f.height)>1920 or f.width*f.height>1920*1080:
                     await self.stop_video(ValueError("frame dimensions"))
                     return
+                if not buffer.accept(f.pts):continue
                 self.latest=(pc,f)
                 count+=1
                 elapsed=time.monotonic()-start
                 if elapsed>=1:
-                    self.event('stats',f'{f.width} × {f.height}     •     {count/elapsed:.0f} FPS')
+                    cap=f' • alvo {self.effective_rate} kbps' if self.effective_rate!=self.rate else ''
+                    self.event('stats',f'{f.width} × {f.height}     •     {count/elapsed:.0f} FPS'+cap)
                     count=0;start=time.monotonic()
         except Exception as exc:
             if self.pc is pc and self.active and not self.active.closed:
@@ -224,6 +247,7 @@ class Engine:
     async def release_media(self):
         self.generation+=1
         pc,self.pc=self.pc,None
+        self.video_queue=None
         self.latest=self.packet=None
         tasks=self.tracks-{aio.current_task()}
         self.tracks.clear()
@@ -267,6 +291,14 @@ class Engine:
             except Exception as exc:
                 await self.stop_video(exc,'memory')
                 return
+            buf=getattr(self,'video_queue',None)
+            if buf is not None:
+                if sample%20==0:
+                    guard.log.info('decoder depth=%d high=%d worker_ms=%.1f recovered=%d',
+                                   buf.qsize(),buf.high,buf.worker_ms,buf.recovered)
+                if buf.since is not None and time.monotonic()-buf.since>=10:
+                    await self.stop_video(TimeoutError(),'decoder.recovery')
+                    return
             await aio.sleep(.5)
 
     async def frames(self):

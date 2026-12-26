@@ -1,4 +1,4 @@
-"""Componentes da 0.4.2. Executar apenas em runner Windows descartável."""
+"""Componentes da 0.4.3. Executar apenas em runner Windows descartável."""
 from pathlib import Path
 import sys
 import tempfile
@@ -20,18 +20,32 @@ from queues04 import Decoded, Encoded
 class Components(unittest.TestCase):
     def test_encoded_overflow_once_and_shutdown(self):
         overflow = Mock()
-        q = Encoded(overflow)
+        q = Encoded('video',overflow)
         for i in range(16):
             q.put(i)
         overflow.assert_not_called()
         q.put(16)
-        q.put(17)
-        overflow.assert_called_once_with()
-        self.assertEqual(q.qsize(), 16)
+        overflow.assert_called_once_with(q)
+        self.assertTrue(q.empty())
+        self.assertFalse(q.accept(1))
+        codec=SimpleNamespace(name='VP8')
+        with patch('queues04.is_keyframe',side_effect=[False,True]):
+            q.put((codec,SimpleNamespace(data=b'P',timestamp=20)))
+            self.assertTrue(q.empty())
+            q.put((codec,SimpleNamespace(data=b'I',timestamp=30)))
+        self.assertFalse(q.accept(10))
+        self.assertTrue(q.accept(30))
+        self.assertEqual(q.recovered,1)
         q.put(None)
         q.put(18)
         self.assertIsNone(q.get_nowait())
         self.assertTrue(q.empty())
+
+    def test_audio_keeps_latest(self):
+        q=Encoded('audio',Mock())
+        for i in range(17):q.put(i)
+        self.assertEqual(q.get_nowait(),16)
+        self.assertFalse(q.waiting)
 
     def test_memory_thresholds(self):
         self.assertGreater(guard.SOFT, 0)

@@ -55,7 +55,7 @@ class Window(QMainWindow):
     exiting=False
     def __init__(self,cidr):
         super().__init__()
-        self.setWindowTitle('LAN Webcam   •   0.4.2')
+        self.setWindowTitle('LAN Webcam   •   0.4.3')
         self.resize(1240,756);self.setMinimumSize(1020,680)
         self.bridge=Bridge();self.bridge.signal.connect(self.update_event)
         self.engine=Engine(cidr,self.bridge.push)
@@ -65,7 +65,7 @@ class Window(QMainWindow):
         page=QVBoxLayout(root);page.setContentsMargins(22,16,22,18);page.setSpacing(16)
         logo=label();logo.setPixmap(QPixmap(str(ASSETS/'icon.png')).scaledToHeight(46,Qt.SmoothTransformation))
         self.badge=label('●   Iniciando','tag')
-        page.addLayout(row(logo,label('LAN Webcam','title'),label('  0.4.2    /    WINDOWS','section'),None,self.badge))
+        page.addLayout(row(logo,label('LAN Webcam','title'),label('  0.4.3    /    WINDOWS','section'),None,self.badge))
         body=QHBoxLayout();body.setSpacing(16);page.addLayout(body,1)
 
         side,left=panel(230);body.addWidget(side)
@@ -126,7 +126,7 @@ class Window(QMainWindow):
         self.controls=QVBoxLayout();self.controls.setSpacing(10);settings.addLayout(self.controls)
         settings.addStretch()
         settings.addWidget(button('Minimizar para a bandeja',self.hide))
-        self.tray=QSystemTrayIcon(self.windowIcon(),self);self.tray.setToolTip('LAN Webcam 0.4.2')
+        self.tray=QSystemTrayIcon(self.windowIcon(),self);self.tray.setToolTip('LAN Webcam 0.4.3')
         menu=QMenu(self);menu.addAction('Abrir LAN Webcam',self.restore);menu.addAction('Encerrar',self.close)
         self.tray.setContextMenu(menu);self.tray.activated.connect(lambda reason:self.restore() if reason==QSystemTrayIcon.ActivationReason.Trigger else None)
         self.tray.show()
