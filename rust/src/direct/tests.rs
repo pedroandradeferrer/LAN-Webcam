@@ -1,0 +1,111 @@
+use super::{server::*,video};
+use anyhow::{Result,ensure};
+use std::{net::{Ipv4Addr,SocketAddr},sync::Arc,time::Duration};
+use tokio::{net::TcpStream,sync::mpsc,time::{sleep,timeout}};
+use tokio_rustls::{rustls::{self,pki_types::ServerName},TlsConnector};
+use tokio_tungstenite::{WebSocketStream,tungstenite::{client::IntoClientRequest,Message}};
+use futures_util::{SinkExt,StreamExt};
+use serde_json::{json,Value};
+use webrtc::{peer_connection::{peer_connection_state::RTCPeerConnectionState,sdp::session_description::RTCSessionDescription},
+    track::track_local::track_local_static_sample::TrackLocalStaticSample,rtp_transceiver::rtp_codec::RTCRtpCodecCapability};
+
+#[test]
+fn restrict_ice(){
+    let ip=Ipv4Addr::LOCALHOST;
+    let line="candidate:1 1 udp 123 127.0.0.1 5050 typ host";
+    assert!(candidate(line,ip));
+    assert!(!candidate(line,Ipv4Addr::UNSPECIFIED));
+    assert!(!candidate(&line.replace("host","relay"),ip));
+    assert!(!valid_offer(&format!("m=video 9 RTP/AVP 102\na=rtpmap:102 H264/90000\na={line}")));
+}
+
+type Ws=WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>;
+async fn connect(addr:SocketAddr,tls:&TlsConnector,pin:&str)->Result<Ws>{
+    let stream=tls.connect(ServerName::IpAddress(addr.ip().into()),TcpStream::connect(addr).await?).await?;
+    let mut req=format!("wss://{addr}/socket").into_client_request()?;
+    req.headers_mut().insert("Origin",format!("https://{addr}").parse()?);
+    let (mut ws,_)=tokio_tungstenite::client_async(req,stream).await?;
+    ws.send(Message::Text(json!({"token":pin,"remember":"yes"}).to_string())).await?;
+    Ok(ws)
+}
+async fn next(ws:&mut Ws)->Result<Value>{
+    let msg=ws.next().await.expect("socket closed")?;
+    Ok(serde_json::from_str(msg.to_text()?)?)
+}
+fn encode(color:[u8;3])->Result<Vec<u8>>{
+    use openh264::{encoder::Encoder,formats::{RgbSliceU8,YUVBuffer}};
+    let data=color.repeat(320*240);
+    let yuv=YUVBuffer::from_rgb_source(RgbSliceU8::new(&data,(320,240)));
+    let mut encoder=Encoder::new()?;
+    let bytes=encoder.encode(&yuv)?.to_vec();
+    Ok(bytes)
+}
+
+#[tokio::test(flavor="multi_thread",worker_threads=2)]
+async fn direct_video()->Result<()>{
+    timeout(Duration::from_secs(45),session()).await?
+}
+async fn session()->Result<()>{
+    let ip=Ipv4Addr::LOCALHOST;
+    let (ui,mut events)=mpsc::unbounded_channel();
+    let (stop,rx)=mpsc::channel(1);
+    let server=Server::bind(ip,Ipv4Addr::new(255,0,0,0),0,ui,rx).await?;
+    let addr=server.listener.local_addr()?;
+    let mut roots=rustls::RootCertStore::empty();
+    roots.add(server.der.clone())?;
+    let tls=TlsConnector::from(Arc::new(rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth()));
+    let task=tokio::spawn(server.run());
+    let Some(Screen::Idle(pin,_,_))=events.recv().await else {panic!("start")};
+    let mut bad=connect(addr,&tls,"000000").await?;
+    assert!(matches!(bad.next().await,Some(Ok(Message::Close(_)))));
+    let mut ws=connect(addr,&tls,&pin).await?;
+    assert_eq!(next(&mut ws).await?["type"],"waiting");
+    let Some(Screen::Confirm(peer,tx))=events.recv().await else {panic!("confirm")};
+    assert_eq!(peer,ip);
+    tx.send(true).unwrap();
+    assert_eq!(next(&mut ws).await?["type"],"ready");
+    let Some(Screen::Video(mut frames))=events.recv().await else {panic!("video")};
+    let sender=video::peer(ip).await?;
+    let track=Arc::new(TrackLocalStaticSample::new(RTCRtpCodecCapability{
+        mime_type:"video/H264".into(),clock_rate:90000,
+        sdp_fmtp_line:"level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f".into(),
+        ..Default::default()
+    },"camera".into(),"lan".into()));
+    sender.add_track(track.clone()).await?;
+    let offer=sender.create_offer(None).await?;
+    ws.send(Message::Text(json!({"type":"offer","sdp":offer.sdp}).to_string())).await?;
+    let mut done=sender.gathering_complete_promise().await;
+    sender.set_local_description(offer).await?;
+    done.recv().await;
+    let local=sender.local_description().await.unwrap();
+    for line in local.sdp.lines().filter_map(|l|l.strip_prefix("a=candidate:")){
+        ws.send(Message::Text(json!({"type":"ice","candidate":format!("candidate:{line}")}).to_string())).await?;
+    }
+    let answer=next(&mut ws).await?;
+    assert_eq!(answer["type"],"answer");
+    sender.set_remote_description(RTCSessionDescription::answer(answer["sdp"].as_str().unwrap().into())?).await?;
+    assert_eq!(next(&mut ws).await?["type"],"profile");
+    timeout(Duration::from_secs(12),async{
+        while sender.connection_state()!=RTCPeerConnectionState::Connected{sleep(Duration::from_millis(30)).await;}
+    }).await.expect("ICE / DTLS");
+    for (color,shift) in [([255,0,0],16u32),([0,0,255],0)]{
+        let data=encode(color)?;
+        let mut ok=false;
+        for _ in 0..60 {
+            track.write_sample(&webrtc::media::Sample{data:data.clone().into(),duration:Duration::from_millis(33),..Default::default()}).await?;
+            sleep(Duration::from_millis(40)).await;
+            if let Some(f)=frames.borrow_and_update().clone(){
+                ensure!((f.w,f.h)==(320,240));
+                if (f.pixels[1000]>>shift)&255>180 {ok=true;break;}
+            }
+        }
+        ensure!(ok,"missing decoded color channel {shift}");
+    }
+    stop.send(()).await?;
+    assert_eq!(next(&mut ws).await?["type"],"terminate");
+    assert!(matches!(events.recv().await,Some(Screen::Idle(..))));
+    sender.close().await?;
+    drop(stop);
+    task.await??;
+    Ok(())
+}

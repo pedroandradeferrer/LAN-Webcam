@@ -114,3 +114,6 @@ fn main()->Result<()>{
     rt.shutdown_timeout(std::time::Duration::from_secs(1));
     Ok(())
 }
+
+#[cfg(test)]
+#[path="../direct/tests.rs"] mod tests;
