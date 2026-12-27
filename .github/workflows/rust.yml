@@ -1,0 +1,38 @@
+name: Visualizador Rust
+on:
+  push:
+    branches: ['experiment/rust']
+    paths: ['rust/**', '.github/workflows/rust.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo test --manifest-path rust/Cargo.toml --release
+      - run: cargo build --manifest-path rust/Cargo.toml --release --locked
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Identificar CPU e preparar ambiente
+        run: |
+          Get-CimInstance Win32_Processor | Format-List Name,NumberOfLogicalProcessors
+          python -m venv .tools/desktop
+          .tools/desktop/Scripts/python.exe -m pip install -r native/requirements.txt
+      - name: Gerar APK descartável
+        run: |
+          New-Item -ItemType Directory -Force native/.tools/mobile/out | Out-Null
+          ./native/android/deps.ps1
+          Set-Location $env:GITHUB_WORKSPACE
+          ./native/android/build.ps1
+          Set-Location $env:GITHUB_WORKSPACE
+      - run: .tools/desktop/Scripts/python.exe rust/verify.py
+        timeout-minutes: 2
