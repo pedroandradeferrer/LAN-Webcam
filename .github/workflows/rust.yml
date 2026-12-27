@@ -39,9 +39,9 @@ jobs:
       - name: Abrir e fechar interface isolada
         timeout-minutes: 1
         run: |
-          $app = Start-Process -FilePath "./target/release/receiver.exe" -ArgumentList '--check-ui' -PassThru -WindowStyle Hidden
+          $app = Start-Process -FilePath "./target/release/receiver.exe" -ArgumentList '--check-ui' -RedirectStandardError ./ui-check.log -PassThru -WindowStyle Hidden
           if (-not $app.WaitForExit(25000)) { throw 'Tempo excedido na interface' }
-          if ($app.ExitCode -ne 0) { throw "Interface encerrou com código $($app.ExitCode)" }
+          if ($app.ExitCode -ne 0) { Get-Content ./ui-check.log; throw "Interface encerrou com código $($app.ExitCode)" }
       - run: Get-ChildItem target/release/*.exe | Select-Object Name,Length
       - name: Preparar receptor x64
         run: |

@@ -25,7 +25,9 @@ impl Bridge {
         let host=listener.local_addr()?.to_string();
         let token=rand::random::<[u8;32]>().iter().map(|b|format!("{b:02x}")).collect::<String>();
         let url=format!("http://{host}/#{token}");
-        let output=Output{contact:Default::default(),last:Default::default(),source:Default::default(),encoder:Arc::new(Semaphore::new(1)),host,auth:format!("Bearer {token}")};
+        let output=Output{
+            #[cfg(test)] probe:Default::default(),
+            contact:Default::default(),last:Default::default(),source:Default::default(),encoder:Arc::new(Semaphore::new(1)),host,auth:format!("Bearer {token}")};
         let app=Router::new().route("/",get(page)).route("/frame",get(frame));
         #[cfg(test)]
         let app=app.route("/pixel",get(|State(o):State<Output>,headers:HeaderMap| async move{
