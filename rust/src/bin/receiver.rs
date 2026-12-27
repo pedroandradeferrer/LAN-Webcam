@@ -4,6 +4,7 @@
 #[path="../direct/server.rs"] mod server;
 #[path="../direct/video.rs"] mod video;
 #[path="../direct/pair.rs"] mod pair;
+#[path="../direct/fun.rs"] mod fun;
 #[path="../direct/effects.rs"] mod effects;
 #[path="../direct/desktop.rs"] mod desktop;
 #[path="../direct/shell.rs"] mod shell;

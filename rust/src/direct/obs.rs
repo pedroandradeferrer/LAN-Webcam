@@ -6,6 +6,7 @@ use tokio::sync::{watch,Semaphore};
 type Source=watch::Receiver<Option<Arc<Frame>>>;
 #[derive(Clone)]
 struct Output {
+    #[cfg(test)] probe:Arc<Mutex<Option<String>>>,
     source:Arc<Mutex<Option<Source>>>,
     encoder:Arc<Semaphore>,
     contact:Arc<Mutex<Option<std::time::Instant>>>,
@@ -25,7 +26,15 @@ impl Bridge {
         let token=rand::random::<[u8;32]>().iter().map(|b|format!("{b:02x}")).collect::<String>();
         let url=format!("http://{host}/#{token}");
         let output=Output{contact:Default::default(),last:Default::default(),source:Default::default(),encoder:Arc::new(Semaphore::new(1)),host,auth:format!("Bearer {token}")};
-        let app=Router::new().route("/",get(page)).route("/frame",get(frame)).with_state(output.clone());
+        let app=Router::new().route("/",get(page)).route("/frame",get(frame));
+        #[cfg(test)]
+        let app=app.route("/pixel",get(|State(o):State<Output>,headers:HeaderMap| async move{
+            if headers.get("authorization").and_then(|v|v.to_str().ok())==Some(&o.auth){
+                *o.probe.lock().unwrap()=headers.get("x-pixels").and_then(|v|v.to_str().ok()).map(str::to_owned);
+            }
+            StatusCode::NO_CONTENT
+        }));
+        let app=app.with_state(output.clone());
         let task=tokio::spawn(async move{let _=axum::serve(listener,app).await;});
         Ok(Self{url,output,task})
     }
@@ -45,10 +54,10 @@ async fn page(State(o):State<Output>,headers:HeaderMap)->Response{
     let html=concat!(include_str!("obs.html"),r#"<script>
     const probe=setInterval(()=>{
       const p=ctx.getImageData(0,0,1,1).data;
-      if(canvas.width===32 && canvas.height===64 && p[0]>240 && p[2]<10 && p[3]===255 && ctx.getImageData(31,0,1,1).data[3]===0){
-        document.body.dataset.result='pass';clearInterval(probe);
-      }
-    },20);
+      const a=ctx.getImageData(31,0,1,1).data[3];
+      const reading=[canvas.width,canvas.height,p[0],p[1],p[2],p[3],a].join(',');
+      fetch('/pixel',{headers:{Authorization:headers.Authorization,'X-Pixels':reading}});
+    },100);
     </script>"#);
     ([("cache-control","no-store"),("referrer-policy","no-referrer"),
         ("content-security-policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")],
@@ -145,11 +154,23 @@ async fn chromium_canvas(){
     let (_tx,rx)=watch::channel(Some(Arc::new(Frame{mask:Some(alpha),w:32,h:64,pixels:vec![0xff0000;2048]})));
     b.set(Some(rx));
     let profile=std::env::temp_dir().join(format!("lan-test-{}",rand::random::<u64>()));
-    let command=tokio::process::Command::new(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
-        .args(["--headless","--no-first-run","--disable-background-networking","--disable-gpu","--dump-dom","--virtual-time-budget=1500"])
+    let mut command=tokio::process::Command::new(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+        .args(["--headless","--no-first-run","--disable-background-networking","--disable-gpu"])
         .arg(format!("--user-data-dir={}",profile.display())).arg(&b.url)
-        .kill_on_drop(true).output();
-    let output=tokio::time::timeout(Duration::from_secs(30),command).await.unwrap().unwrap();
-    assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("data-result=\"pass\""),"canvas did not display red portrait frame");
+        .kill_on_drop(true).spawn().unwrap();
+    let mut last=None;
+    for _ in 0..120{
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        last=b.output.probe.lock().unwrap().clone();
+        if let Some(line)=&last{
+            let values:Vec<u32>=line.split(',').filter_map(|v|v.parse().ok()).collect();
+            if let [32,64,241..=255,0..=9,0..=9,255,0]=values.as_slice(){
+                println!("Chromium width,height,RGBA,alpha_right: {line}");
+                let _=command.kill().await;
+                return;
+            }
+        }
+    }
+    let _=command.kill().await;
+    panic!("Unexpected width,height,RGBA,alpha_right: {last:?}");
 }

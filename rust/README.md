@@ -25,6 +25,7 @@ A saída só escuta em 127.0.0.1 na porta TCP 8272. A URL é secreta e muda a ca
 - **P** pausa apenas a prévia. **S** encerra a conexão. **O** copia a URL da fonte e **D** copia o diagnóstico de vídeo.
 - **Configuração manual** troca o modo da câmera. Os ajustes disponíveis dependem da lente e do Android.
 - Em **Painel de efeitos**, combine recorte ou desfoque, preto e branco, negativo, pixelização e Stop Motion. Ative o atalho global **Ctrl + F1** para alternar entre 1 FPS e a velocidade original. Os FPS de entrada continuam indicando a decodificação.
+- **DVD** move a câmera em fundo transparente. **Segurança** usa preto e branco, relógio e 5 FPS. **Discada** pixeliza a 2 FPS. **Slides** troca a imagem a cada segundo com uma transição. **Atraso** armazena de 1 a 3 segundos em memória, com até 32 quadros reduzidos a 480 pixels no lado maior e 10 FPS. Os presets com velocidade própria substituem o Stop Motion.
 - Para voltar da bandeja, clique com o botão direito no ícone e escolha **Abrir LAN Webcam**.
 
 ## Desempenho e limites

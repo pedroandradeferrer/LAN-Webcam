@@ -1,4 +1,4 @@
-use super::video::Frame;
+use super::{video::Frame,fun::{Timeline,Mode}};
 use std::{ffi::c_void,sync::{Arc,Mutex},time::{Instant,Duration}};
 use tokio::sync::watch;
 
@@ -6,7 +6,7 @@ use tokio::sync::watch;
 pub struct Settings{
     pub negative:bool,pub mono:bool,pub freeze:bool,pub pixel:bool,
     pub fps:u8, // half-frames per second, zero follows the source
-    pub background:u8,
+    pub background:u8,pub mode:Mode,pub seconds:u8,
 }
 pub const SPEEDS:[(u8,&str);7]=[(0,"Original"),(1,"0,5 FPS"),(2,"1 FPS"),(4,"2 FPS"),(10,"5 FPS"),(20,"10 FPS"),(30,"15 FPS")];
 const N:usize=256*256;
@@ -29,6 +29,16 @@ impl Model{
         if unsafe{segment_run(self.0,input.as_ptr(),output.as_mut_ptr())}==0 || output.iter().any(|p|!p.is_finite()){return None}
         Some(output.into_iter().map(|v|((v-0.28)*580.) as u8).collect())
     }
+}
+fn effective(mut s:Settings)->Settings{
+    match s.mode{
+        Mode::Dialup=>{s.pixel=true;s.fps=4;}
+        Mode::Security=>{s.mono=true;s.fps=10;}
+        Mode::Delay=>s.fps=20,
+        Mode::Slides=>s.fps=30,
+        _=>()
+    }
+    s
 }
 fn due(s:Settings,last:Option<Instant>,now:Instant)->bool{
     match last{None=>true,Some(t)=>!s.freeze&&(s.fps==0||now.duration_since(t).as_micros()>=2_000_000/s.fps as u128)}
@@ -82,13 +92,20 @@ impl Pipeline{
             let mut mask=None;
             let mut last_mask=Instant::now()-Duration::from_secs(1);
             let mut size=(0,0);
+            let mut timeline=Timeline::new();
+            let mut previous=Settings::default();
             while let Some((s,original))=rx.blocking_recv(){
                 if out.is_closed(){break}
+                if previous!=s{
+                    timeline=Timeline::new();
+                    if s.mode==Mode::Delay{out.send_replace(None);}
+                    previous=s;
+                }
                 if s.background==0{
                     model=None;mask=None;failed=false;
                     *state.lock().unwrap()="";
                 }
-                if !s.pixel&&!s.mono&&!s.negative&&s.background==0{
+                if s.mode==Mode::Normal&&!s.pixel&&!s.mono&&!s.negative&&s.background==0{
                     out.send_replace(Some(original));continue
                 }
                 let mut f=(*original).clone();
@@ -120,7 +137,7 @@ impl Pipeline{
                     if s.background==1{f.mask=mask.clone()}else{blur(&mut f,mask.as_ref().unwrap());}
                 }
                 filter(&mut f,s);
-                out.send_replace(Some(Arc::new(f)));
+                if let Some(result)=timeline.apply(f,s.mode,s.seconds,Instant::now()){out.send_replace(Some(Arc::new(result)));}
             }
         });
         let worker=rt.spawn(async move{
@@ -130,7 +147,7 @@ impl Pipeline{
                     r=source.changed()=>if r.is_err(){break},
                     r=options.changed()=>{if r.is_err(){break}last=None;}
                 }
-                let s=*options.borrow();
+                let s=effective(*options.borrow());
                 let now=Instant::now();
                 if due(s,last,now){
                     let Some(f)=source.borrow().clone() else{continue};

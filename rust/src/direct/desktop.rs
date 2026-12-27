@@ -277,9 +277,19 @@ impl App{
                 ui.toggle_value(&mut self.settings.negative,"Negativo");
                 ui.toggle_value(&mut self.settings.pixel,"Pixelizar");
             });
+            ui.separator();section(ui,"DIVERSÃO");
+            use super::fun::{Mode,MODES};
+            ui.horizontal_wrapped(|ui|{
+                for m in MODES{ui.selectable_value(&mut self.settings.mode,m,m.label());}
+            });
+            if self.settings.mode==Mode::Delay{
+                self.settings.seconds=self.settings.seconds.clamp(1,3);
+                ui.add(e::Slider::new(&mut self.settings.seconds,1..=3).suffix(" s"));
+                ui.small("O atraso guarda até 32 quadros reduzidos na memória.");
+            }
             ui.separator();section(ui,"STOP MOTION");
             ui.horizontal_wrapped(|ui|{
-                for (fps,label) in SPEEDS{ui.selectable_value(&mut self.settings.fps,fps,label);}
+                for (fps,label) in SPEEDS{if ui.selectable_value(&mut self.settings.fps,fps,label).clicked()&&self.settings.mode!=Mode::Dvd{self.settings.mode=Mode::Normal;}}
             });
             ui.checkbox(&mut self.settings.freeze,"Congelar imagem");
             let mut key=self.shell.hotkey();
@@ -302,7 +312,7 @@ impl eframe::App for App{
     fn update(&mut self,ctx:&e::Context,_:&mut eframe::Frame){
         self.receive();
         let old=self.settings;
-        if self.shell.events(){self.settings.fps=if self.settings.fps==2{0}else{2}}
+        if self.shell.events(){if self.settings.mode!=super::fun::Mode::Dvd{self.settings.mode=super::fun::Mode::Normal;}self.settings.fps=if self.settings.fps==2{0}else{2}}
         let minimized=ctx.input(|i|i.viewport().minimized.unwrap_or(false));
         if !self.shell.hidden&&!minimized{
             self.metrics.tick();

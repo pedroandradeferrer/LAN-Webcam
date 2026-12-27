@@ -11,14 +11,15 @@ async function draw(){
     const r=await fetch('/frame',{headers,cache:'no-store',signal:AbortSignal.timeout(2500)});
     if(r.status===304 || r.status===429) return;
     if(r.status!==200) throw Error();
-    const blob=await r.blob();
-    const cut=blob.type==='application/octet-stream';
-    const bitmap=await createImageBitmap(cut?blob.slice(65536,blob.size,'image/jpeg'):blob);
+    const cut=r.headers.get('content-type')==='application/octet-stream';
+    const body=await r.arrayBuffer();
+    const data=cut?new Uint8Array(body,0,65536):null;
+    const bitmap=await createImageBitmap(new Blob([new Uint8Array(body,cut?65536:0)],{type:'image/jpeg'}));
     try{
       if(canvas.width!==bitmap.width || canvas.height!==bitmap.height){
         canvas.width=bitmap.width; canvas.height=bitmap.height;
       }
-      const data=cut?new Uint8Array(await blob.slice(0,65536).arrayBuffer()):null;
+
       ctx.drawImage(bitmap,0,0);
       if(cut){
 
