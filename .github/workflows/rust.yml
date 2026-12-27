@@ -23,3 +23,62 @@ jobs:
       - run: cargo build --release
       - run: cargo test --release --locked -- --nocapture
       - run: Get-ChildItem target/release/*.exe | Select-Object Name,Length
+      - name: Preparar receptor x64
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages[0].version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Versão inválida' }
+          Set-Content version.txt $version -Encoding ascii
+          (Get-FileHash target/release/receiver.exe).Hash.ToLowerInvariant() | Set-Content hash.txt -Encoding ascii
+          Write-Output "RUST_SHA256=$(Get-Content hash.txt)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-windows-x64
+          if-no-files-found: error
+          path: |
+            rust/target/release/receiver.exe
+            rust/hash.txt
+            rust/version.txt
+            rust/Cargo.lock
+  preview:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rust-windows-x64
+      - name: Publicar receptor e verificar download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          version=$(tr -d '\r\n' <version.txt)
+          hash=$(tr -d '\r\n' <hash.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$hash" =~ ^[a-f0-9]{64}$ ]]
+          tag="rust-v$version"
+          if gh release view "$tag" --json tagName >/dev/null 2>&1; then
+            first=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)
+            if [[ "$first" != "$GITHUB_SHA" ]]; then
+              version="$version-${GITHUB_SHA:0:10}"
+              tag="rust-v$version"
+            fi
+          fi
+          file="LAN-Webcam-Rust-$version-Windows-x64.exe"
+          cp target/release/receiver.exe "$file"
+          echo "$hash  $file" > SHA256.txt
+          sha256sum -c SHA256.txt
+          if ! gh release view "$tag" --json tagName >/dev/null 2>&1; then
+            gh release create "$tag" "$file" SHA256.txt --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "LAN Webcam Rust $version • Windows x64" \
+              --notes "Receptor experimental para o APK 0.4.0. Feche o outro receptor e faça um novo pareamento. Pressione O para copiar a URL da fonte Navegador do OBS. A URL muda ao reabrir. Vídeo sem áudio ou efeitos. Executável sem assinatura digital. [Instruções](https://github.com/$GH_REPO/blob/$GITHUB_SHA/rust/README.md)"
+          fi
+          mkdir verify
+          cd verify
+          for asset in "$file" SHA256.txt; do
+            curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$tag/$asset" -o "$asset"
+          done
+          cmp ../SHA256.txt SHA256.txt
+          sha256sum -c ../SHA256.txt
