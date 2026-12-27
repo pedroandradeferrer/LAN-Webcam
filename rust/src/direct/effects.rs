@@ -56,7 +56,7 @@ fn blur(f:&mut Frame,mask:&[u8]){
         for (x,p) in row.iter_mut().enumerate(){
             let a=mask[(y*256/f.h)*256+x*256/f.w] as u32;
             let [b,g,r,_]=soft.get_pixel((x*48/f.w) as u32,(y*48/f.h) as u32).0;
-            let mix=|v:u8,u:u32|((v as u32*(255-a)+(u&255)*a)/255);
+            let mix=|v:u8,u:u32|(v as u32*(255-a)+(u&255)*a)/255;
             *p=mix(b,*p)|(mix(g,*p>>8)<<8)|(mix(r,*p>>16)<<16);
         }
     }

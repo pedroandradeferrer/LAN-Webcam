@@ -42,4 +42,6 @@ fn main()->Result<()>{
     result.map_err(|e|anyhow::anyhow!("{e}"))
 }
 #[cfg(test)]
+#[path="../direct/preview.rs"] mod preview;
+#[cfg(test)]
 #[path="../direct/tests.rs"] mod tests;

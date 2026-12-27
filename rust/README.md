@@ -1,43 +1,38 @@
-# LAN Webcam em Rust
+# LAN Webcam Rust
 
-O `receiver.exe` recebe vídeo H.264 diretamente do APK Android 0.4.0. O programa abre uma janela de prévia no Windows e não precisa do receptor Python.
+Receptor para Windows x64 e APK Android 0.4.0. O programa recebe H.264 por WebRTC na rede local. A janela usa egui e wgpu. O executável já inclui o ícone e o modelo de recorte.
 
-## Pareamento
+## Conectar
 
-1. Feche outros receptores que usem a porta 8273. Abra o `receiver.exe`. Se houver mais de uma rede, escolha o IP da rede do celular com a seta direita e pressione Enter.
-2. No Android, use um novo pareamento com o IP e o PIN da janela. Deixe o microfone desligado. O PIN vale por dois minutos.
-3. Compare os 64 caracteres do SHA-256 no celular e no PC. Se coincidirem, confirme no celular. Confira o IP do pedido no PC e pressione A para aceitar ou N para recusar.
-4. Pressione S para desconectar e gerar outro PIN. Esc fecha o receptor.
+1. Feche o receptor anterior. Baixe o executável Rust em [Releases](https://github.com/pedroandradeferrer/LAN-Webcam/releases). Se houver mais de uma rede, escolha o IP da rede do celular e clique em **Usar esta rede**.
+2. No Android, escolha novo pareamento e digite IP e PIN. Deixe o microfone desligado. O PIN temporário vale por dois minutos.
+3. Abra **Certificado SHA-256** no PC e compare os 64 caracteres com os do Android. Confirme no celular se coincidirem. No PC, confira o IP do pedido e escolha **Aceitar uma vez** ou **Aceitar e lembrar**.
+4. Para reconectar, use a conexão salva no APK. Se o endereço mudar e o celular não encontrar o PC, digite o novo IP e faça outro pareamento.
 
-O certificado muda a cada abertura. A conexão salva do receptor anterior não serve para este protótipo. Use uma rede privada de confiança com TCP 8273 e UDP local permitidos. O receptor usa WSS e WebRTC sem servidores STUN ou TURN externos. Não abra portas no roteador.
+O PIN permanente continua pedindo confirmação para um novo dispositivo. A opção de lembrar autoriza um celular a voltar sem nova confirmação. Outro aparelho lembrado substitui o anterior. Para remover o acesso, desconecte e clique em **Revogar autorização**.
 
-## OBS Studio
+O Windows protege a identidade e as preferências de pareamento com DPAPI em `%LOCALAPPDATA%\LanWebcamRust\pair.dpapi`. Só o resumo do token fica no PC. Use uma rede privada de confiança. O receptor usa WSS na porta TCP 8273 e WebRTC por UDP, sem STUN ou TURN externo. Não encaminhe portas do roteador.
 
-Pressione O na janela do receptor para copiar o endereço. No OBS, adicione uma fonte **Navegador**, cole a URL e use 1920 × 1080 para paisagem ou 1080 × 1920 para retrato. Para usar no Meet, inicie a câmera virtual do OBS e selecione OBS Virtual Camera no Meet.
+## OBS e reuniões
 
-O servidor de saída só escuta em 127.0.0.1 na porta TCP 8272. O link dá acesso ao vídeo enquanto o receptor estiver aberto, inclusive após trocar de celular. Não o compartilhe. Ao reabrir o programa, copie a nova URL para a fonte. Se a porta estiver ocupada, feche o outro receptor e reabra o Rust.
+Clique em **Copiar URL para OBS**, adicione uma fonte **Navegador** e cole a URL. Use 1920 × 1080 em paisagem ou 1080 × 1920 em retrato. Para remover o fundo, selecione **Remover fundo** e coloque outra fonte abaixo da câmera. Para o Meet, inicie a câmera virtual no OBS e selecione OBS Virtual Camera.
 
-A página pede até 30 imagens JPEG por segundo, sem áudio. Há compressão adicional e uso de CPU enquanto a fonte estiver ativa. A saída mantém a proporção. Uma fonte vertical numa cena horizontal deixa espaço nas laterais.
+A saída só escuta em 127.0.0.1 na porta TCP 8272. A URL é secreta e muda a cada abertura. O indicador de fonte ativa significa que um cliente autorizado pediu imagens recentemente. A saída usa JPEG e uma máscara de transparência opcional. A prévia usa até 15 FPS e a fonte local solicita até 30 FPS.
 
-## Controles durante a transmissão
+## Controles
 
-- **1 a 5** solicitam ao Android limites de 1,5 / 3,5 / 6 / 10 / 15 Mbps. O título indica o valor solicitado. A taxa efetiva depende da rede e do aparelho.
-- **P** pausa ou retoma a prévia. Minimizar suspende o desenho do vídeo. A prévia usa até cerca de 15 FPS e a fonte OBS continua solicitando até 30 FPS.
-- **D** copia os detalhes do diagnóstico de vídeo. A mensagem contém a resolução de entrada, a etapa do decodificador e, quando disponível, o código da falha. Não inclui PIN ou endereço de conexão.
-- A barra de título informa a resolução, o caminho de vídeo e a bateria quando o celular envia os dados. O indicador distingue carregamento, bateria cheia e alimentação externa sem carga.
+- **1 a 5** solicitam limites de 1,5 / 3,5 / 6 / 10 / 15 Mbps. A taxa real depende da câmera e da rede.
+- **P** pausa apenas a prévia. **S** encerra a conexão. **O** copia a URL da fonte e **D** copia o diagnóstico de vídeo.
+- **Configuração manual** troca o modo da câmera. Os ajustes disponíveis dependem da lente e do Android.
+- Em **Painel de efeitos**, combine recorte ou desfoque, preto e branco, negativo, pixelização e Stop Motion. Ative o atalho global **Ctrl + F1** para alternar entre 1 FPS e a velocidade original. Os FPS de entrada continuam indicando a decodificação.
+- Para voltar da bandeja, clique com o botão direito no ícone e escolha **Abrir LAN Webcam**.
 
-## Decodificação
+## Desempenho e limites
 
-Após ler o tamanho real do primeiro quadro com o OpenH264, o Windows tenta abrir o decodificador H.264 do Media Foundation com Direct3D 11. O caminho acelerado requer superfícies NV12 do dispositivo de vídeo. A leitura dos pixels e a conversão de cor ainda passam pela CPU. Em caso de falha, o receptor usa o OpenH264 até a próxima sessão.
+A memória privada é o comprometimento do processo. O limite de proteção é 768 MiB. Se atingido, o Windows pode encerrar o receptor. A porcentagem da GPU representa o motor mais ocupado do processo e inclui a interface. D3D11 indica saída do decodificador em textura. OpenH264 é o caminho de CPU. A segmentação por Windows ML tenta DirectX e permite CPU se o dispositivo não for compatível.
 
-## Limites
+Esta prévia experimental recebe uma câmera por vez e não fornece áudio ou driver próprio. A 0.4.4 continua disponível em separado.
 
-Uma câmera por vez, vídeo H.264 até 1920 × 1080 ou 1080 × 1920, taxa solicitada de 3,5 Mbps. Ainda faltam efeitos, áudio, controles da câmera e pareamento persistente. O Windows limita a memória comprometida do processo a 768 MiB. Se o limite for atingido o programa pode fechar.
+## Compilar
 
-## Validação
-
-Para compilar, use o Rust MSVC de 64 bits com Visual C++ e Windows SDK. O GitHub Actions compila no Windows e executa os testes em Rust. O teste de vídeo conecta dois participantes WebRTC no mesmo runner e compara as cores após a decodificação. Isso não mede desempenho em Wi-Fi nem valida o codificador de um aparelho específico.
-
-## Visualizador antigo
-
-O binário separado `lan-webcam-preview.exe` continua disponível para ler a saída do receptor anterior. Copie a URL para OBS e pressione V na janela do visualizador. A URL contém um segredo de acesso.
+Use Windows x64, Rust MSVC, Visual C++ e Windows SDK com C++/WinRT. No diretório `rust`, execute os passos de conversão do modelo e compilação do [workflow](../.github/workflows/rust.yml). Python só participa da conversão do modelo durante o build. O arquivo ONNX gerado é embutido no executável. O GitHub Actions valida antes de publicar. O visualizador antigo `lan-webcam-preview.exe` não faz parte do download.

@@ -45,7 +45,7 @@ async fn page(State(o):State<Output>,headers:HeaderMap)->Response{
     let html=concat!(include_str!("obs.html"),r#"<script>
     const probe=setInterval(()=>{
       const p=ctx.getImageData(0,0,1,1).data;
-      if(canvas.width===32 && canvas.height===64 && p[0]>240 && p[2]<10){
+      if(canvas.width===32 && canvas.height===64 && p[0]>240 && p[2]<10 && p[3]===255 && ctx.getImageData(31,0,1,1).data[3]===0){
         document.body.dataset.result='pass';clearInterval(probe);
       }
     },20);
@@ -141,7 +141,8 @@ mod tests{
 async fn chromium_canvas(){
     use std::time::Duration;
     let b=Bridge::bind(0).await.unwrap();
-    let (_tx,rx)=watch::channel(Some(Arc::new(Frame{mask:None,w:32,h:64,pixels:vec![0xff0000;2048]})));
+    let alpha=Arc::new((0..65536).map(|i|if i%256<128{255u8}else{0}).collect());
+    let (_tx,rx)=watch::channel(Some(Arc::new(Frame{mask:Some(alpha),w:32,h:64,pixels:vec![0xff0000;2048]})));
     b.set(Some(rx));
     let profile=std::env::temp_dir().join(format!("lan-test-{}",rand::random::<u64>()));
     let command=tokio::process::Command::new(r"C:\Program Files\Google\Chrome\Application\chrome.exe")

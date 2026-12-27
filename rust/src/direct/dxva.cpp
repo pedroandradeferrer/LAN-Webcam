@@ -182,6 +182,7 @@ extern "C" int gpu_push(Decoder* p,const BYTE* data,UINT n,BYTE* dst,UINT cap,UI
 
 #include <psapi.h>
 #include <pdh.h>
+#include <pdhmsg.h>
 #include <vector>
 #include <string>
 #pragma comment(lib,"pdh.lib")
