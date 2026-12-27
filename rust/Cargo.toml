@@ -3,6 +3,7 @@ name = "lan-webcam-preview"
 version = "0.1.0"
 edition = "2021"
 publish = false
+default-run = "receiver"
 
 [dependencies]
 tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
@@ -24,6 +25,7 @@ font8x8 = "0.3"
 openh264 = "0.9"
 anyhow = "1"
 
+windows-sys = { version = "0.59", features = ["Win32_System_JobObjects","Win32_System_Threading","Win32_Security"] }
 [profile.release]
 strip = true
 lto = false
