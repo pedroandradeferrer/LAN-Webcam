@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8">
+<style>html,body{margin:0;background:transparent}canvas{display:block;width:100vw;height:100vh;object-fit:contain}</style>
+<canvas></canvas>
+<script>
+const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d');
+const headers={Authorization:'Bearer '+location.hash.slice(1)};
+async function draw(){
+  const start=performance.now();
+  let delay=33;
+  try{
+    const r=await fetch('/frame',{headers,cache:'no-store',signal:AbortSignal.timeout(2500)});
+    if(r.status===429) return;
+    if(r.status!==200) throw Error();
+    const bitmap=await createImageBitmap(await r.blob());
+    try{
+      if(canvas.width!==bitmap.width || canvas.height!==bitmap.height){
+        canvas.width=bitmap.width; canvas.height=bitmap.height;
+      }
+      ctx.drawImage(bitmap,0,0);
+    }finally{bitmap.close()}
+  }catch{
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    delay=250;
+  }finally{setTimeout(draw,Math.max(0,delay+start-performance.now()))}
+}
+draw();
+</script>
