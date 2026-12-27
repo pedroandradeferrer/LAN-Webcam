@@ -11,12 +11,25 @@ async function draw(){
     const r=await fetch('/frame',{headers,cache:'no-store',signal:AbortSignal.timeout(2500)});
     if(r.status===304 || r.status===429) return;
     if(r.status!==200) throw Error();
-    const bitmap=await createImageBitmap(await r.blob());
+    const blob=await r.blob();
+    const cut=blob.type==='application/octet-stream';
+    const bitmap=await createImageBitmap(cut?blob.slice(65536,blob.size,'image/jpeg'):blob);
     try{
       if(canvas.width!==bitmap.width || canvas.height!==bitmap.height){
         canvas.width=bitmap.width; canvas.height=bitmap.height;
       }
+      const data=cut?new Uint8Array(await blob.slice(0,65536).arrayBuffer()):null;
       ctx.drawImage(bitmap,0,0);
+      if(cut){
+
+        const layer=document.createElement('canvas');
+        layer.width=layer.height=256;
+        const c=layer.getContext('2d'),a=c.createImageData(256,256);
+        for(let i=0;i<data.length;i++)a.data[4*i+3]=data[i];
+        c.putImageData(a,0,0);
+        ctx.globalCompositeOperation='destination-in';
+        try{ctx.drawImage(layer,0,0,canvas.width,canvas.height)}finally{ctx.globalCompositeOperation='source-over'}
+      }
       headers['If-None-Match']=r.headers.get('ETag');
     }finally{bitmap.close()}
   }catch{

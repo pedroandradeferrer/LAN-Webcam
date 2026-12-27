@@ -36,8 +36,8 @@ extern "C" void segment_close(Segment* p) noexcept {delete p;uninit_apartment();
 extern "C" int segment_run(Segment* p,const float* rgb,float* alpha) noexcept {
     try{
         LearningModelBinding binding(p->session);
-        int64_t dims[]={1,3,256,256};
-        auto tensor=TensorFloat::CreateFromArray(dims,array_view<const float>(rgb,rgb+196608));
+
+        auto tensor=TensorFloat::CreateFromArray({1,3,256,256},array_view<const float>(rgb,rgb+196608));
         binding.Bind(p->input,tensor);
         auto result=p->session.Evaluate(binding,L"");
         auto mask=result.Outputs().Lookup(p->output).as<TensorFloat>().GetAsVectorView();

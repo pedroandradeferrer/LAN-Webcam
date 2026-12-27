@@ -1,12 +1,11 @@
 [package]
 name = "lan-webcam-preview"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 publish = false
 default-run = "receiver"
 
 [dependencies]
-font8x8="0.3"
 bytes = "1"
 bytemuck = "1"
 tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }

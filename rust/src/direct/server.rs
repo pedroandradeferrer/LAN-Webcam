@@ -5,17 +5,21 @@ use tokio::{net::{TcpListener,TcpStream},sync::{mpsc,watch},time::{timeout,Durat
 use tokio_rustls::{rustls::{self,pki_types::{PrivateKeyDer,PrivatePkcs8KeyDer}},TlsAcceptor};
 use tokio_tungstenite::{accept_hdr_async_with_config,tungstenite::{Message,protocol::{WebSocketConfig,CloseFrame,frame::coding::CloseCode},handshake::server::{Request,Response}},WebSocketStream};
 use std::{net::Ipv4Addr,sync::Arc};
-use rand::Rng;
+use super::pair;
 use sha2::{Digest,Sha256};
 use serde_json::{json,Value};
 use webrtc::{ice_transport::ice_candidate::RTCIceCandidateInit,peer_connection::{RTCPeerConnection,sdp::session_description::RTCSessionDescription}};
 
 type Socket=WebSocketStream<tokio_rustls::server::TlsStream<TcpStream>>;
 pub const PORT:u16=8273;
+pub enum Manage{New,Fixed(bool),Forget}
+pub enum Decision{Allow,Remember,Deny}
 pub enum Screen {
-    Idle(String,String,String), // pin, fingerprint, last status
-    Confirm(Ipv4Addr,tokio::sync::oneshot::Sender<bool>),
-    Video(watch::Receiver<Option<Arc<Frame>>>,watch::Sender<u32>,watch::Receiver<String>),
+    Idle(String,String,String,bool,bool), // pin, fingerprint, last status
+    Confirm(Ipv4Addr,tokio::sync::oneshot::Sender<Decision>),
+    Video(watch::Receiver<Option<Arc<Frame>>>,watch::Sender<u32>,watch::Receiver<String>,mpsc::Sender<(String,String)>),
+    Controls(Value,Value,bool),
+    Unsupported,
     Fatal,
 }
 pub const RATES:[u32;5]=[1500,3500,6000,10000,15000];
@@ -36,6 +40,8 @@ pub struct Server {
     tls:TlsAcceptor,
     pub listener:TcpListener,
     pub ui:mpsc::UnboundedSender<Screen>,
+    trust:pair::Trust,
+    pub manage:mpsc::Receiver<Manage>,
     pub stop:mpsc::Receiver<()>,
 }
 pub fn candidate(line:&str,remote:Ipv4Addr)->bool {
@@ -74,12 +80,13 @@ impl Server {
     pub async fn bind(ip:Ipv4Addr,mask:Ipv4Addr,port:u16,ui:mpsc::UnboundedSender<Screen>,stop:mpsc::Receiver<()>)->Result<Self>{
         ensure!(ip.is_private() || cfg!(test) && ip.is_loopback());
         let _=rustls::crypto::ring::default_provider().install_default();
-        let pair=rcgen::generate_simple_self_signed(vec![ip.to_string()])?;
-        let der=pair.cert.der().clone();
-        let key=PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(pair.key_pair.serialize_der()));
-        let config=rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(vec![der.clone()],key)?;
         let listener=TcpListener::bind((ip,port)).await?;
-        Ok(Self{ip,mask,der,tls:TlsAcceptor::from(Arc::new(config)),listener,ui,stop})
+        let trust=pair::Trust::load(ip)?;
+        let der=rustls::pki_types::CertificateDer::from(trust.cert.clone());
+        let key=PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(trust.key.clone()));
+        let config=rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(vec![der.clone()],key)?;
+        let manage=mpsc::channel(1).1;
+        Ok(Self{ip,mask,der,manage,trust,tls:TlsAcceptor::from(Arc::new(config)),listener,ui,stop})
     }
     async fn accept(&self,tcp:TcpStream)->Result<Socket>{
         let tls=self.tls.accept(tcp).await?;
@@ -94,15 +101,26 @@ impl Server {
     pub async fn run(mut self)->Result<()>{
         let fingerprint=format!("{:X}",Sha256::digest(&self.der));
         let mut status=String::new();
+        let mut fails=0;
         loop {
-            let pin=rand::thread_rng().gen_range(100000..1000000).to_string();
+            let pin=self.trust.pin.clone().unwrap_or_else(pair::pin);
             let deadline=Instant::now()+Duration::from_secs(120);
-            self.ui.send(Screen::Idle(pin.clone(),fingerprint.clone(),status.clone())).map_err(|_|anyhow::anyhow!("ui"))?;
-            let mut fails=0;
+            self.ui.send(Screen::Idle(pin.clone(),fingerprint.clone(),status.clone(),self.trust.pin.is_some(),self.trust.device.is_some())).map_err(|_|anyhow::anyhow!("ui"))?;
+
             loop {
                 let (tcp,addr)=tokio::select!{
                     a=self.listener.accept()=>a?,
-                    _=tokio::time::sleep_until(deadline)=>break,
+                    _=tokio::time::sleep_until(deadline),if self.trust.pin.is_none()=>break,
+                    Some(cmd)=self.manage.recv()=>{
+                        match cmd{
+                            Manage::New=>if self.trust.pin.is_some(){self.trust.pin=Some(pair::pin())},
+                            Manage::Fixed(enabled)=>self.trust.pin=enabled.then(||pin.clone()),
+                            Manage::Forget=>self.trust.device=None
+                        }
+                        self.trust.save()?;
+                        status.clear();
+                        break
+                    },
                     _=self.stop.recv()=>return Ok(()),
                 };
                 let std::net::IpAddr::V4(remote)=addr.ip() else {continue};
@@ -110,30 +128,39 @@ impl Server {
                     (u32::from(remote)^u32::from(self.ip)) & u32::from(self.mask)!=0 {continue;}
                 let Ok(Ok(mut ws))=timeout(Duration::from_secs(65),self.accept(tcp)).await else {continue};
                 let Ok(Ok(hello))=timeout(Duration::from_secs(6),read(&mut ws)).await else {continue};
-                if Instant::now()>=deadline || hello["token"].as_str()!=Some(pin.as_str()){
+                let token=hello["token"].as_str().unwrap_or("");
+                let known=self.trust.known(token);
+                if !known && ((self.trust.pin.is_none() && Instant::now()>=deadline) || token!=pin){
                     fails+=1;
-                    let reason=if fails>=5 {"slow"}else{"pin"};
+                    let reason=if fails>=5 {"slow"}else if token.len()==64{"trust"}else{"pin"};
                     let _=timeout(Duration::from_secs(1),ws.close(Some(CloseFrame{code:CloseCode::Policy,reason:reason.into()}))).await;
                     if fails>=5 {
                         status="Muitas tentativas. Novo PIN em 60 s.".into();
-                        let _=self.ui.send(Screen::Idle("------".into(),fingerprint.clone(),status.clone()));
+                        let _=self.ui.send(Screen::Idle("------".into(),fingerprint.clone(),status.clone(),self.trust.pin.is_some(),self.trust.device.is_some()));
                         tokio::time::sleep(Duration::from_secs(60)).await;
-                        status.clear();
+                        fails=0;status.clear();
                         break;
                     }
                     continue;
                 }
+                let mut device=None;
+                if !known{
                 if send(&mut ws,json!({"type":"waiting"})).await.is_err(){break;}
                 let (tx,rx)=tokio::sync::oneshot::channel();
                 let _=self.ui.send(Screen::Confirm(remote,tx));
-                if !matches!(timeout(Duration::from_secs(60),rx).await,Ok(Ok(true))){
+                match timeout(Duration::from_secs(60),rx).await{
+                    Ok(Ok(Decision::Allow))=>(),
+                    Ok(Ok(Decision::Remember))=>device=Some(self.trust.remember()?),
+                    _=>{
                     let _=send(&mut ws,json!({"type":"terminate"})).await;
                     status="Pedido encerrado.".into();
                     break;
                 }
+                }}
+                fails=0;
                 let pc=video::peer(self.ip).await?;
                 let result=tokio::select!{
-                    r=Self::stream(&self.ui,&mut ws,&pc,remote)=>r,
+                    r=Self::stream(&self.ui,&mut ws,&pc,remote,device)=>r,
                     _=self.stop.recv()=>Ok(()),
                 };
                 let _=send(&mut ws,json!({"type":"terminate"})).await;
@@ -143,14 +170,17 @@ impl Server {
             }
         }
     }
-    async fn stream(ui:&mpsc::UnboundedSender<Screen>,ws:&mut Socket,pc:&Arc<RTCPeerConnection>,remote:Ipv4Addr)->Result<()>{
+    async fn stream(ui:&mpsc::UnboundedSender<Screen>,ws:&mut Socket,pc:&Arc<RTCPeerConnection>,remote:Ipv4Addr,device:Option<String>)->Result<()>{
         let (tx,rx)=watch::channel(None);
         let (fail,mut failed)=mpsc::channel(1);
         video::attach(pc,tx,fail);
-        send(ws,json!({"type":"ready","device":null})).await?;
+        send(ws,json!({"type":"ready","device":device})).await?;
         let (control,mut rate)=watch::channel(3500u32);
         let (power,health)=watch::channel(String::new());
-        let _=ui.send(Screen::Video(rx.clone(),control,health));
+        let (commands,mut requests)=mpsc::channel::<(String,String)>(16);
+        let _=ui.send(Screen::Video(rx.clone(),control,health,commands));
+        let mut control_count=0;
+        let mut control_time=Instant::now();
         let mut offered=false;
         let mut candidates=0;
         let mut last=Instant::now();
@@ -163,6 +193,9 @@ impl Server {
                 Ok(())=rate.changed(),if offered=>{
                     let target=*rate.borrow_and_update();
                     if RATES.contains(&target){send(ws,json!({"type":"profile","rate":target})).await?;}
+                },
+                Some((key,value))=requests.recv(),if offered=>{
+                    send(ws,json!({"type":"adjust","key":key,"value":value})).await?;
                 },
                 msg=read(ws)=>{
                     let m=msg?;
@@ -192,7 +225,16 @@ impl Server {
                             }
                         }
                         Some("health")=>{if let Some(text)=battery(&m){power.send_replace(text);}},
-                        Some("ping"|"controls"|"unsupported")=>(),
+                        Some("controls"|"unsupported")=>{
+                            if control_time.elapsed()>=Duration::from_secs(1){control_count=0;control_time=Instant::now();}
+                            control_count+=1;ensure!(control_count<=40);
+                            if m["type"]=="unsupported"{let _=ui.send(Screen::Unsupported);continue}
+                            let options:Value=serde_json::from_str(m["options"].as_str().unwrap_or(""))?;
+                            let values:Value=serde_json::from_str(m["values"].as_str().unwrap_or(""))?;
+                            ensure!(options.is_object()&&values.is_object());
+                            let _=ui.send(Screen::Controls(options,values,m["mode"]=="manual"));
+                        }
+                        Some("ping")=>(),
                         _=>anyhow::bail!("invalid message")
                     }
                 }

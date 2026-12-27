@@ -55,16 +55,18 @@ async fn session()->Result<()>{
     roots.add(server.der.clone())?;
     let tls=TlsConnector::from(Arc::new(rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth()));
     let task=tokio::spawn(server.run());
-    let Some(Screen::Idle(pin,_,_))=events.recv().await else {panic!("start")};
+    let Some(Screen::Idle(pin,..))=events.recv().await else {panic!("start")};
     let mut bad=connect(addr,&tls,"000000").await?;
     assert!(matches!(bad.next().await,Some(Ok(Message::Close(_)))));
     let mut ws=connect(addr,&tls,&pin).await?;
     assert_eq!(next(&mut ws).await?["type"],"waiting");
     let Some(Screen::Confirm(peer,tx))=events.recv().await else {panic!("confirm")};
     assert_eq!(peer,ip);
-    tx.send(true).unwrap();
-    assert_eq!(next(&mut ws).await?["type"],"ready");
-    let Some(Screen::Video(mut frames,control,mut health))=events.recv().await else {panic!("video")};
+    assert!(tx.send(Decision::Remember).is_ok());
+    let ready=next(&mut ws).await?;
+    let token=ready["device"].as_str().unwrap();
+    assert_eq!(ready["type"],"ready");
+    let Some(Screen::Video(mut frames,control,mut health,cmd))=events.recv().await else {panic!("video")};
     let sender=video::peer(ip).await?;
     let track=Arc::new(TrackLocalStaticSample::new(RTCRtpCodecCapability{
         mime_type:"video/H264".into(),clock_rate:90000,
@@ -85,6 +87,8 @@ async fn session()->Result<()>{
     assert_eq!(answer["type"],"answer");
     sender.set_remote_description(RTCSessionDescription::answer(answer["sdp"].as_str().unwrap().into())?).await?;
     assert_eq!(next(&mut ws).await?["type"],"profile");
+    cmd.send(("manual".into(),"1".into())).await.unwrap();
+    assert_eq!(next(&mut ws).await?["key"],"manual");
     control.send_replace(6000);
     assert_eq!(next(&mut ws).await?["rate"],6000);
     ws.send(Message::Text(json!({"type":"health","power":"1","charge":"2","percent":"65"}).to_string())).await?;
@@ -110,6 +114,12 @@ async fn session()->Result<()>{
     assert_eq!(next(&mut ws).await?["type"],"terminate");
     assert!(matches!(events.recv().await,Some(Screen::Idle(..))));
     sender.close().await?;
+    let mut saved=connect(addr,&tls,token).await?;
+    assert_eq!(next(&mut saved).await?["type"],"ready");
+    assert!(matches!(events.recv().await,Some(Screen::Video(..))));
+    stop.send(()).await?;
+    assert_eq!(next(&mut saved).await?["type"],"terminate");
+    assert!(matches!(events.recv().await,Some(Screen::Idle(..))));
     drop(stop);
     task.await??;
     Ok(())

@@ -13,9 +13,11 @@ use webrtc::{
  track::track_remote::TrackRemote,
 };
 
+pub static COUNT:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
 pub static HARDWARE:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 
-pub struct Frame {pub w:usize,pub h:usize,pub pixels:Vec<u32>}
+#[derive(Clone)]
+pub struct Frame {pub mask:Option<Arc<Vec<u8>>>,pub w:usize,pub h:usize,pub pixels:Vec<u32>}
 pub type Output=watch::Sender<Option<Arc<Frame>>>;
 
 pub async fn peer(ip:Ipv4Addr)->Result<Arc<RTCPeerConnection>> {
@@ -45,7 +47,8 @@ pub(super) fn publish(rgb:&[u8],w:usize,h:usize,out:&Output,spare:&mut Vec<u32>)
     pixels.clear();
     pixels.extend(rgb.chunks_exact(3).map(|p|u32::from_be_bytes([0,p[0],p[1],p[2]])));
     repair_edges(&mut pixels,w,h);
-    let old=out.send_replace(Some(Arc::new(Frame{w,h,pixels})));
+    COUNT.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+    let old=out.send_replace(Some(Arc::new(Frame{w,h,pixels,mask:None})));
     if let Some(frame)=old.and_then(Arc::into_inner){
         *spare=frame.pixels;
     }

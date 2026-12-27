@@ -179,3 +179,43 @@ extern "C" void gpu_close(Decoder* p){delete p;}
 extern "C" int gpu_push(Decoder* p,const BYTE* data,UINT n,BYTE* dst,UINT cap,UINT* size){
     return p->push(data,n,dst,cap,size);
 }
+
+#include <psapi.h>
+#include <pdh.h>
+#include <vector>
+#include <string>
+#pragma comment(lib,"pdh.lib")
+#pragma comment(lib,"psapi.lib")
+static ULONGLONG ticks(FILETIME ft){return (ULONGLONG(ft.dwHighDateTime)<<32)|ft.dwLowDateTime;}
+extern "C" void read_metrics(double* cpu,double* ram,double* gpu){
+    static ULONGLONG wall=0,used=0;
+    FILETIME a,b,k,u,now;
+    GetSystemTimeAsFileTime(&now);
+    if(GetProcessTimes(GetCurrentProcess(),&a,&b,&k,&u)){
+        auto total=ticks(k)+ticks(u);
+        if(wall && ticks(now)>wall)*cpu=100.0*(total-used)/(ticks(now)-wall)/GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+        wall=ticks(now);used=total;
+    }
+    PROCESS_MEMORY_COUNTERS_EX mem{};
+    if(GetProcessMemoryInfo(GetCurrentProcess(),(PROCESS_MEMORY_COUNTERS*)&mem,sizeof(mem))) *ram=mem.PrivateUsage/1048576.;
+    static PDH_HQUERY query=nullptr;
+    static PDH_HCOUNTER engine=nullptr;
+    *gpu=-1;
+    if(!query){
+        if(PdhOpenQueryW(nullptr,0,&query)!=ERROR_SUCCESS)return;
+        if(PdhAddEnglishCounterW(query,L"\\GPU Engine(*)\\Utilization Percentage",0,&engine)!=ERROR_SUCCESS)return;
+        PdhCollectQueryData(query);return;
+    }
+    if(!engine || PdhCollectQueryData(query)!=ERROR_SUCCESS)return;
+    DWORD bytes=0,count=0;
+    if(PdhGetFormattedCounterArrayW(engine,PDH_FMT_DOUBLE,&bytes,&count,nullptr)!=PDH_MORE_DATA || bytes>8388608)return;
+    std::vector<BYTE> data(bytes);
+    auto items=reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(data.data());
+    if(PdhGetFormattedCounterArrayW(engine,PDH_FMT_DOUBLE,&bytes,&count,items)!=ERROR_SUCCESS)return;
+    auto prefix=L"pid_"+std::to_wstring(GetCurrentProcessId())+L"_";
+    for(DWORD i=0;i<count;i++){
+        auto &v=items[i];
+        if(v.FmtValue.CStatus<=1 && wcsncmp(v.szName,prefix.c_str(),prefix.size())==0 && v.FmtValue.doubleValue>*gpu)
+            *gpu=v.FmtValue.doubleValue;
+    }
+}

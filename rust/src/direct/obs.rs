@@ -8,6 +8,7 @@ type Source=watch::Receiver<Option<Arc<Frame>>>;
 struct Output {
     source:Arc<Mutex<Option<Source>>>,
     encoder:Arc<Semaphore>,
+    contact:Arc<Mutex<Option<std::time::Instant>>>,
     last:Arc<Mutex<(std::sync::Weak<Frame>,String)>>,
     host:String,
     auth:String,
@@ -23,11 +24,12 @@ impl Bridge {
         let host=listener.local_addr()?.to_string();
         let token=rand::random::<[u8;32]>().iter().map(|b|format!("{b:02x}")).collect::<String>();
         let url=format!("http://{host}/#{token}");
-        let output=Output{last:Default::default(),source:Default::default(),encoder:Arc::new(Semaphore::new(1)),host,auth:format!("Bearer {token}")};
+        let output=Output{contact:Default::default(),last:Default::default(),source:Default::default(),encoder:Arc::new(Semaphore::new(1)),host,auth:format!("Bearer {token}")};
         let app=Router::new().route("/",get(page)).route("/frame",get(frame)).with_state(output.clone());
         let task=tokio::spawn(async move{let _=axum::serve(listener,app).await;});
         Ok(Self{url,output,task})
     }
+    pub fn active(&self)->bool{self.output.contact.lock().unwrap().is_some_and(|t|t.elapsed().as_secs()<3)}
     pub fn set(&self,source:Option<Source>){
         *self.output.source.lock().unwrap()=source;
     }
@@ -57,6 +59,7 @@ async fn frame(State(o):State<Output>,headers:HeaderMap)->Response{
        headers.get("authorization").and_then(|v|v.to_str().ok())!=Some(&o.auth){
         return StatusCode::FORBIDDEN.into_response()
     }
+    *o.contact.lock().unwrap()=Some(std::time::Instant::now());
     let Ok(permit)=o.encoder.clone().try_acquire_owned() else{return StatusCode::TOO_MANY_REQUESTS.into_response()};
     let Some(mut rx)=o.source.lock().unwrap().clone() else{return StatusCode::NO_CONTENT.into_response()};
     if rx.has_changed().is_err(){return StatusCode::NO_CONTENT.into_response()}
@@ -68,9 +71,11 @@ async fn frame(State(o):State<Output>,headers:HeaderMap)->Response{
             return StatusCode::NOT_MODIFIED.into_response()
         }
     }
+    let mime=if f.mask.is_some(){"application/octet-stream"}else{"image/jpeg"};
     let result=tokio::task::spawn_blocking(move||{
         let _permit=permit;
         let mut jpg=Vec::new();
+        if let Some(mask)=&f.mask{jpg.extend_from_slice(mask);}
         let rgb:&[u8]=bytemuck::cast_slice(&f.pixels);
         jpeg_encoder::Encoder::new(&mut jpg,90).encode(rgb,f.w as u16,f.h as u16,jpeg_encoder::ColorType::Bgra)?;
         Ok::<_,jpeg_encoder::EncodingError>(jpg)
@@ -82,7 +87,7 @@ async fn frame(State(o):State<Output>,headers:HeaderMap)->Response{
         Ok(Ok(data))=>{
             let tag=format!("\"{:016x}\"",rand::random::<u64>());
             *o.last.lock().unwrap()=(weak,tag.clone());
-            ([("content-type","image/jpeg"),("cache-control","no-store"),("etag",tag.as_str())],data).into_response()
+            ([("content-type",mime),("cache-control","no-store"),("etag",tag.as_str())],data).into_response()
         },
         _=>StatusCode::INTERNAL_SERVER_ERROR.into_response()
     }
@@ -111,7 +116,7 @@ mod tests{
         let (tx,rx)=watch::channel(None);
         b.set(Some(rx));
         for pixel in [0xff0000u32,0x0000ff]{
-            tx.send_replace(Some(Arc::new(Frame{w:32,h:64,pixels:vec![pixel;32*64]})));
+            tx.send_replace(Some(Arc::new(Frame{mask:None,w:32,h:64,pixels:vec![pixel;32*64]})));
             let bytes=request(&b,"/frame",auth).await;
             assert!(bytes.starts_with(b"HTTP/1.1 200"));
             let tag=b.output.last.lock().unwrap().1.clone();
@@ -136,7 +141,7 @@ mod tests{
 async fn chromium_canvas(){
     use std::time::Duration;
     let b=Bridge::bind(0).await.unwrap();
-    let (_tx,rx)=watch::channel(Some(Arc::new(Frame{w:32,h:64,pixels:vec![0xff0000;2048]})));
+    let (_tx,rx)=watch::channel(Some(Arc::new(Frame{mask:None,w:32,h:64,pixels:vec![0xff0000;2048]})));
     b.set(Some(rx));
     let profile=std::env::temp_dir().join(format!("lan-test-{}",rand::random::<u64>()));
     let command=tokio::process::Command::new(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
