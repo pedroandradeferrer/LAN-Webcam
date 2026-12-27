@@ -106,7 +106,7 @@ fn run()->Result<()> {
                     let _=receive(url,shared.clone());
                     *shared.lock().unwrap()=State::Disconnected;
                 });
-            } else {win.set_title("URL inválida | Copie a URL do OBS e pressione V");}
+            } else {if check{return Err("url".into());}win.set_title("URL inválida | Copie a URL do OBS e pressione V");}
         }
         let mut state=slot.lock().unwrap();
         match &*state {
@@ -123,6 +123,7 @@ fn run()->Result<()> {
                 if check && dirty {
                     if (f.w,f.h)!=(1920,1080) {return Err("resolution".into());}
                     count[f.matte as usize]+=1;
+                    if count[f.matte as usize]==1 || count[f.matte as usize]==15 {println!("SHOWN {:?}",count);}
                     if count[0]>=15 && count[1]>=15 {return Ok(());}
                 }
             }else{win.update_with_buffer(&blank,960,540)?;}

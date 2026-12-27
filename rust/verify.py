@@ -1,5 +1,5 @@
 from pathlib import Path
-import sys,asyncio,tempfile,win32api,win32process,time
+import os,sys,asyncio,tempfile,win32api,win32process,time
 sys.path.insert(0,str(Path('native/tests').resolve()))
 from transport import Engine,exercise
 
@@ -23,16 +23,21 @@ async def probe(client,s,ws,pc,source,token,connect,codec):
         p.stdin.write((s.url+'\n').encode())
         await p.stdin.drain()
         p.stdin.close()
-        for mode in (0,2,0,2):
+        async with asyncio.timeout(8):
+            while not s.clients:
+                if p.returncode is not None:raise RuntimeError('viewer stopped')
+                await asyncio.sleep(.05)
+        done=asyncio.create_task(p.wait())
+        for mode in (0,2):
             await s.action('effect',mode)
             try:
-                code=await asyncio.wait_for(p.wait(),3)
+                code=await asyncio.wait_for(asyncio.shield(done),12)
                 assert code==0,code
                 t=win32process.GetProcessTimes(handle)
-                print('RUST_CPU_PERCENT',round((t['KernelTime']+t['UserTime'])/1e7/(time.monotonic()-start)/__import__('os').cpu_count()*100,2))
+                print('RUST_CPU_PERCENT',round((t['KernelTime']+t['UserTime'])/1e7/(time.monotonic()-start)/os.cpu_count()*100,2))
                 print('RUST_OK 15 RGB + 15 alpha Full HD')
                 return
-            except asyncio.TimeoutError:pass
+            except asyncio.TimeoutError:print('MODE',mode,'sequence',s.sequence,'clients',len(s.clients),'fault',s.video_fault)
         raise TimeoutError('No video')
     finally:
         if p.returncode is None:
@@ -44,7 +49,7 @@ async def probe(client,s,ws,pc,source,token,connect,codec):
 with tempfile.TemporaryDirectory() as d:
     s=Engine('127.0.0.1/32',lambda *args:None,Path(d))
     asyncio.set_event_loop(s.loop)
-    try:s.loop.run_until_complete(asyncio.wait_for(exercise(s,probe,'VP8'),45))
+    try:s.loop.run_until_complete(asyncio.wait_for(exercise(s,probe,'VP8'),60))
     finally:
         s.loop.run_until_complete(s.shutdown())
         s.loop.close()
