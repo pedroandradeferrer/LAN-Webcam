@@ -1,5 +1,6 @@
 #![cfg_attr(not(test),windows_subsystem="windows")]
 #[path="../direct/gpu.rs"] mod gpu;
+#[path="../direct/preview.rs"] mod preview;
 #[path="../direct/obs.rs"] mod obs;
 #[path="../direct/server.rs"] mod server;
 #[path="../direct/video.rs"] mod video;
@@ -81,6 +82,7 @@ fn main()->Result<()>{
     });
     let mut confirm=None;
     let mut video=None;
+    let mut scaled=Vec::new();
     let mut shown=None;
     let mut active=false;
     while win.is_open() && !win.is_key_down(Key::Escape){
@@ -103,6 +105,7 @@ fn main()->Result<()>{
         if win.is_key_pressed(Key::O,KeyRepeat::No){
             if let Some(b)=&bridge{
                 let copied=arboard::Clipboard::new().and_then(|mut c|c.set_text(b.url.clone())).is_ok();
+                shown=None;
                 win.set_title(if copied{"LAN Webcam | URL OBS copiada | S parar | Esc sair"}else{"LAN Webcam | Erro ao copiar. Pressione O para tentar novamente"});
             }
         }
@@ -125,7 +128,12 @@ fn main()->Result<()>{
                         let obs=if bridge.is_some(){"O copiar URL OBS"}else{"OBS indisponivel"};
                         win.set_title(&format!("LAN Webcam | {mode} | {obs} | S parar | Esc sair"));
                     }
-                    win.update_with_buffer(&f.pixels,f.w,f.h)?;
+                    let (w,h)=win.get_size();
+                    if let Some((width,height))=preview::fit(&f,w,h,&mut scaled){
+                        win.update_with_buffer(&scaled,width,height)?;
+                    }else{
+                        win.update();
+                    }
                     continue;
                 }
             }

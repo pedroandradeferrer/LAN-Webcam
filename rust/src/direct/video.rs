@@ -44,6 +44,7 @@ pub(super) fn publish(rgb:&[u8],w:usize,h:usize,out:&Output,spare:&mut Vec<u32>)
     let mut pixels=std::mem::take(spare);
     pixels.clear();
     pixels.extend(rgb.chunks_exact(3).map(|p|u32::from_be_bytes([0,p[0],p[1],p[2]])));
+    repair_edges(&mut pixels,w,h);
     let old=out.send_replace(Some(Arc::new(Frame{w,h,pixels})));
     if let Some(frame)=old.and_then(Arc::into_inner){
         *spare=frame.pixels;
@@ -81,7 +82,7 @@ fn decode(mut rx:mpsc::Receiver<bytes::Bytes>,out:Output,refresh:Arc<std::sync::
         match decoder.as_mut().unwrap().decode(&data){
             Ok(Some(yuv))=>{
                 let (w,h)=yuv.dimensions();
-                ensure!(w>0 && h>0 && w<=1920 && h<=1920 && w*h<=1920*1080,"dimensions");
+                ensure!(w>0 && h>0 && w<=1920 && h<=1920 && w*h<=1920*1088,"dimensions");
                 rgb.resize(w*h*3,0);
                 yuv.write_rgb8(&mut rgb);
                 publish(&rgb,w,h,&out,&mut spare);
@@ -136,4 +137,27 @@ pub fn attach(pc:&Arc<RTCPeerConnection>,out:Output,failed:mpsc::Sender<()>){
             });
         })
     }));
+}
+
+// Some portrait streams contain narrow green columns at the coded edge.
+// Replace only a continuous strip with a clear boundary, never a green scene.
+pub(super) fn repair_edges(pixels:&mut [u32],w:usize,h:usize){
+    if w<128 || h<128{return}
+    for right in [false,true]{
+        let column=|x:usize|if right{w-1-x}else{x};
+        let green=|x:usize|{
+            (0..64).filter(|&i|{
+                let p=pixels[(i*(h-1)/63)*w+column(x)];
+                let [_,r,g,b]=p.to_be_bytes();
+                g>=95 && r<=36 && b<=36
+            }).count()
+        };
+        let mut n=0;
+        while n<8 && green(n)>=62{n+=1;}
+        if n==0 || green(n)>6{continue}
+        for row in pixels.chunks_exact_mut(w){
+            let color=row[column(n)];
+            for x in 0..n{row[column(x)]=color;}
+        }
+    }
 }
