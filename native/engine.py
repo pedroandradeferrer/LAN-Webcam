@@ -30,6 +30,8 @@ class Engine:
         self.generation=0
         self.pool=ThreadPoolExecutor(1)
         self.fx=Effects()
+        self.frame_ready=aio.Event()
+        self.preview_visible=True
         self.clients=set()
         self.active=self.pending=self.pc=self.latest=self.transport=None
         self.video_fault=False
@@ -235,6 +237,7 @@ class Engine:
                     return
                 if not buffer.accept(f.pts):continue
                 self.latest=(pc,f)
+                self.frame_ready.set()
                 count+=1
                 elapsed=time.monotonic()-start
                 if elapsed>=1:
@@ -264,7 +267,7 @@ class Engine:
         if tasks:await aio.gather(*tasks,return_exceptions=True)
         if pc:
             await self.cleanup(pc.close(),'peer.close')
-            await self.cleanup(self.loop.run_in_executor(self.pool,self.fx.reset),'buffers.reset')
+            await self.cleanup(self.loop.run_in_executor(self.pool,self.fx.close),'buffers.reset')
 
     async def disconnect_session(self,reason):
         # phone() owns cleanup. Keep the listener, OBS clients and credentials.
@@ -333,20 +336,28 @@ class Engine:
             await aio.sleep(.5)
 
     async def frames(self):
+        next_preview=0
         while True:
-            if self.latest is None:
-                await aio.sleep(.006);continue
+            await self.frame_ready.wait()
+            self.frame_ready.clear()
+            if self.latest is None:continue
             pc,frame=self.latest
             self.latest=None
             mode=self.effect
             generation=self.generation
             send=bool(self.clients)
-            def render(frame=frame,mode=mode,generation=generation,send=send):
-                return self.fx.render(frame.to_ndarray(format='bgr24'),mode,send,generation)
+            now=time.monotonic()
+            preview=self.preview_visible and now>=next_preview
+            if not send and not preview:
+                frame=pc=None
+                continue
+            if preview:next_preview=now+.060
+            def render(frame=frame,mode=mode,generation=generation,send=send,preview=preview):
+                return self.fx.render(frame.to_ndarray(format='bgr24'),mode,send,generation,preview=preview)
             try:
                 image,packet=await aio.wait_for(self.loop.run_in_executor(self.pool,render),10)
                 if not self.video_fault and self.pc is pc and generation==self.generation:
-                    self.event('image',image)
+                    if image is not None and self.preview_visible:self.event('image',image)
                     self.packet=packet
                     self.sequence+=1
             except Exception as exc:

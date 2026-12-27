@@ -1,0 +1,76 @@
+name: Comparação Windows 0.4.4
+on:
+  push:
+    branches: ['develop/0.4.4']
+    paths: ['native/**', '.github/workflows/develop-044.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 83565b4cee99319d84643a8855ce71ae98b10cb4
+          path: reference
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Identificar CPU e preparar ambiente
+        run: |
+          Get-CimInstance Win32_Processor | Format-List Name,NumberOfLogicalProcessors
+          python -m venv .tools/desktop
+          .tools/desktop/Scripts/python.exe -m pip install -r native/requirements.txt
+      - run: .tools/desktop/Scripts/python.exe -m unittest discover -s native/tests -v
+      - name: Gerar APK descartável
+        run: |
+          New-Item -ItemType Directory -Force native/.tools/mobile/out | Out-Null
+          ./native/android/deps.ps1
+          Set-Location $env:GITHUB_WORKSPACE
+          ./native/android/build.ps1
+          Set-Location $env:GITHUB_WORKSPACE
+          Copy-Item native/assets/LAN-Webcam-0.4.0.apk reference/native/assets/
+      - run: .tools/desktop/Scripts/python.exe native/tests/bench.py reference/native
+      - run: .tools/desktop/Scripts/python.exe native/tests/bench.py native
+      - run: .tools/desktop/Scripts/python.exe -u reference/native/tests/transport.py
+      - name: Recuperar VP8
+        run: .tools/desktop/Scripts/python.exe -u native/tests/overflow.py VP8
+      - name: Recuperar H264
+        run: .tools/desktop/Scripts/python.exe -u native/tests/overflow.py H264
+      - name: Candidata 0.4.4
+        run: .tools/desktop/Scripts/python.exe -u native/tests/transport.py
+      - run: .tools/desktop/Scripts/python.exe native/desktop.py --check
+      - name: Empacotar sem APK
+        run: |
+          Remove-Item -LiteralPath native/assets/LAN-Webcam-0.4.0.apk
+          ./native/build.ps1
+          $folder='LAN Webcam 0.4.4'
+          $size=(Get-ChildItem $folder -Recurse -File | Measure-Object Length -Sum).Sum
+          7z a -tzip candidate.zip $folder | Out-Null
+          if ($LASTEXITCODE) {throw 'zip'}
+          Write-Output "SIZE bytes=$size zip=$((Get-Item candidate.zip).Length)"
+      - name: Verificar executável
+        env:
+          QT_QPA_PLATFORM: windows
+          OPENBLAS_NUM_THREADS: '16'
+        timeout-minutes: 2
+        run: |
+          $p = Start-Process -FilePath './LAN Webcam 0.4.4/LAN Webcam 0.4.4.exe' -ArgumentList '--check' -PassThru -Wait -WindowStyle Hidden
+          Get-Content "$env:LOCALAPPDATA/LanWebcamNative/receiver.log" -Tail 12 | Select-String 'private_mib|stage='
+          exit $p.ExitCode

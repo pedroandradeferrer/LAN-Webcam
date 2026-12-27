@@ -55,7 +55,7 @@ class Window(QMainWindow):
     exiting=False
     def __init__(self,cidr):
         super().__init__()
-        self.setWindowTitle('LAN Webcam   •   0.4.3')
+        self.setWindowTitle('LAN Webcam   •   0.4.4')
         self.resize(1240,756);self.setMinimumSize(1020,680)
         self.bridge=Bridge();self.bridge.signal.connect(self.update_event)
         self.engine=Engine(cidr,self.bridge.push)
@@ -65,7 +65,7 @@ class Window(QMainWindow):
         page=QVBoxLayout(root);page.setContentsMargins(22,16,22,18);page.setSpacing(16)
         logo=label();logo.setPixmap(QPixmap(str(ASSETS/'icon.png')).scaledToHeight(46,Qt.SmoothTransformation))
         self.badge=label('●   Iniciando','tag')
-        page.addLayout(row(logo,label('LAN Webcam','title'),label('  0.4.3    /    WINDOWS','section'),None,self.badge))
+        page.addLayout(row(logo,label('LAN Webcam','title'),label('  0.4.4    /    WINDOWS','section'),None,self.badge))
         body=QHBoxLayout();body.setSpacing(16);page.addLayout(body,1)
 
         side,left=panel(230);body.addWidget(side)
@@ -126,7 +126,7 @@ class Window(QMainWindow):
         self.controls=QVBoxLayout();self.controls.setSpacing(10);settings.addLayout(self.controls)
         settings.addStretch()
         settings.addWidget(button('Minimizar para a bandeja',self.hide))
-        self.tray=QSystemTrayIcon(self.windowIcon(),self);self.tray.setToolTip('LAN Webcam 0.4.3')
+        self.tray=QSystemTrayIcon(self.windowIcon(),self);self.tray.setToolTip('LAN Webcam 0.4.4')
         menu=QMenu(self);menu.addAction('Abrir LAN Webcam',self.restore);menu.addAction('Encerrar',self.close)
         self.tray.setContextMenu(menu);self.tray.activated.connect(lambda reason:self.restore() if reason==QSystemTrayIcon.ActivationReason.Trigger else None)
         self.tray.show()
@@ -155,15 +155,21 @@ class Window(QMainWindow):
             left=max(0,int(self.engine.deadline-time.monotonic()+1))
             self.timerLabel.setText(f'PIN   /   {left} s' if left else 'PIN EXPIRADO')
             if not left:self.pin.setText('—')
+        visible=self.isVisible() and not self.isMinimized()
+        self.engine.preview_visible=visible
+        if not visible:
+            if self.last is not None:self.screen.clear()
+            self.bridge.frame=self.last=None
+            return
         frame=self.bridge.frame
-        if frame is None or frame is self.last or not self.isVisible() or self.isMinimized():return
+        if frame is None or frame is self.last:return
         self.last=frame
         h,w,n=frame.shape
         if not frame.flags.c_contiguous:frame=frame.copy()
-        image=QImage(frame.data,w,h,frame.strides[0],QImage.Format_RGB888 if n==3 else QImage.Format_RGBA8888).copy()
+        image=QImage(frame.data,w,h,frame.strides[0],QImage.Format_RGB888 if n==3 else QImage.Format_RGBA8888)
         if image.isNull():raise MemoryError()
         self.welcome.hide()
-        self.screen.setPixmap(QPixmap.fromImage(image).scaled(self.screen.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation))
+        self.screen.setPixmap(QPixmap.fromImage(image.scaled(self.screen.size(),Qt.KeepAspectRatio,Qt.SmoothTransformation)))
         if self.badge.text()!='●   Ao vivo':self.badge.setText('●   Ao vivo')
 
     def clear_controls(self):

@@ -1,4 +1,5 @@
 from pathlib import Path
+import time
 import cv2, numpy as np
 
 ASSETS=Path(__file__).resolve().parent/'assets'
@@ -31,7 +32,8 @@ class Effects:
         self.model=None
         self.matte=Matte()
         self.small=np.empty((256,256,3),np.uint8)
-        self.key=None
+        self.reset()
+        self.segmentation_count=0
 
     def segment(self,rgb,mode,bgr=False):
         import mediapipe as mp
@@ -61,16 +63,33 @@ class Effects:
         a=cv2.resize(mask,size).astype('float32')/255
         return cv2.blendLinear(rgb,bg,a,1-a)
 
-    def render(self,bgr,mode,send,generation):
+    def cutout(self,bgr,now):
+        # Compare against the last inference, not the immediately preceding frame.
+        # Reuse at most one mask at 30 fps, and refresh on local movement.
+        probe=cv2.resize(bgr,(128,128))
+        refresh=self.mask is None or now-self.last_mask>=.055 or now<self.last_mask
+        if not refresh:
+            diff=cv2.absdiff(probe,self.probe)
+            changed=cv2.inRange(diff,(0,0,0),(15,15,15))
+            refresh=changed.size-cv2.countNonZero(changed)>=32
+        if refresh:
+            self.mask=self.segment(bgr,2,bgr=True)
+            self.segmentation_count+=1
+            self.last_mask=now
+            self.probe=probe
+            self.png=None
+        return self.mask
+
+    def render(self,bgr,mode,send,generation,preview=True,now=None):
         # PyAV provides BGR directly for JPEG. Only convert the small model
         # input and the separate Qt preview to RGB.
         key=(generation,mode,bgr.shape)
         if self.key!=key:
+            self.reset()
             self.key=key
-            self.matte.previous=None
         mask=None
         if mode==2:
-            mask=self.segment(bgr,mode,bgr=True)
+            mask=self.cutout(bgr,time.monotonic() if now is None else now)
         elif mode:
             alpha=self.segment(bgr,mode,bgr=True)
             size=bgr.shape[1],bgr.shape[0]
@@ -85,7 +104,10 @@ class Effects:
                 cv2.blendLinear(bgr[rows],bg[rows],a,1-a,dst=bg[rows])
             bgr=bg
             del bg,a,alpha
-        packet=pack(bgr,mask) if send else None
+        if send and mask is not None and self.png is None:
+            self.png=cv2.imencode('.png',mask)[1]
+        packet=pack(bgr,mask,self.png) if send else None
+        if not preview:return None,packet
         h,w=bgr.shape[:2]
         scale=min(1,960/max(h,w))
         if scale<1:
@@ -99,6 +121,8 @@ class Effects:
 
     def reset(self):
         self.key=self.matte.previous=None
+        self.probe=self.mask=self.png=None
+        self.last_mask=0
 
     def close(self):
         self.reset()
@@ -113,10 +137,10 @@ def overlay(rgb,mask):
     return rgba
 
 
-def pack(bgr,mask):
+def pack(bgr,mask,png=None):
     jpg=cv2.imencode('.jpg',bgr,[cv2.IMWRITE_JPEG_QUALITY,94])[1]
     if mask is None:return b''.join((bytes(4),jpg))
-    alpha=cv2.imencode('.png',mask)[1]
+    alpha=png if png is not None else cv2.imencode('.png',mask)[1]
     return b''.join((jpg.nbytes.to_bytes(4,'little'),jpg,alpha))
 
 
