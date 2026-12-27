@@ -39,9 +39,24 @@ jobs:
       - name: Abrir e fechar interface isolada
         timeout-minutes: 1
         run: |
-          $app = Start-Process -FilePath "./target/release/receiver.exe" -ArgumentList '--check-ui' -RedirectStandardError ./ui-check.log -PassThru -WindowStyle Hidden
-          if (-not $app.WaitForExit(25000)) { throw 'Tempo excedido na interface' }
-          if ($app.ExitCode -ne 0) { Get-Content ./ui-check.log; throw "Interface encerrou com código $($app.ExitCode)" }
+          function Invoke-WindowCheck {
+            $app = Start-Process -FilePath "./target/release/receiver.exe" -ArgumentList '--check-ui' -RedirectStandardError ./ui-check.log -PassThru -WindowStyle Hidden
+            if (-not $app.WaitForExit(18000)) { throw 'Tempo excedido na interface' }
+            Get-Content ./ui-check.log | Write-Host
+            return $app.ExitCode
+          }
+          $code = Invoke-WindowCheck
+          if ($code -ne 0 -and (Select-String -Path ./ui-check.log -SimpleMatch "no suitable adapter")) {
+            $icd = Get-ChildItem 'C:\Program Files\Google\Chrome\Application' -Filter vk_swiftshader_icd.json -Recurse | Select-Object -First 1
+            if ($icd) {
+              Write-Host "Verificando janela com o Vulkan de software instalado no runner"
+              $env:VK_ICD_FILENAMES = $icd.FullName
+              $env:VK_DRIVER_FILES = $icd.FullName
+              $env:PATH = "$($icd.Directory.FullName);$env:PATH"
+              $code = Invoke-WindowCheck
+            }
+          }
+          if ($code -ne 0) { throw "Interface encerrou com código $code" }
       - run: Get-ChildItem target/release/*.exe | Select-Object Name,Length
       - name: Preparar receptor x64
         run: |
