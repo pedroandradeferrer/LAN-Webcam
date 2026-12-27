@@ -32,3 +32,15 @@ strip = true
 lto = false
 panic = "abort"
 opt-level = 3
+
+[build-dependencies]
+cc = "1"
+
+[dependencies.axum]
+version = "0.8"
+default-features = false
+features = ["http1","tokio"]
+
+[dependencies.jpeg-encoder]
+version = "0.6"
+features = ["simd"]

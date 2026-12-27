@@ -49,11 +49,31 @@ pub(super) fn publish(rgb:&[u8],w:usize,h:usize,out:&Output,spare:&mut Vec<u32>)
 }
 
 fn decode(mut rx:mpsc::Receiver<bytes::Bytes>,out:Output,refresh:Arc<std::sync::atomic::AtomicBool>)->Result<()>{
-    let mut decoder=Decoder::new()?;
+    let mut gpu=super::gpu::Gpu::new();
+    let mut decoder=None;
     let mut rgb=Vec::new();
     let mut spare=Vec::new();
     while let Some(data)=rx.blocking_recv(){
-        match decoder.decode(&data){
+        if let Some(hw)=gpu.as_mut(){
+            match hw.decode(&data,&mut rgb){
+                Ok(Some((w,h)))=>{
+                    publish(&rgb,w,h,&out,&mut spare);
+                    #[cfg(test)] println!("D3D11 texture decoded");
+                    continue;
+                }
+                Ok(None)=>continue,
+                Err(())=>{
+                    gpu=None;
+                    refresh.store(true,std::sync::atomic::Ordering::Release);
+                    if !data.windows(4).any(|n|n[..3]==[0,0,1] && n[3]&31==5){continue;}
+                }
+            }
+        }
+        if decoder.is_none(){
+            #[cfg(test)] println!("OpenH264 fallback");
+            decoder=Some(Decoder::new()?);
+        }
+        match decoder.as_mut().unwrap().decode(&data){
             Ok(Some(yuv))=>{
                 let (w,h)=yuv.dimensions();
                 ensure!(w>0 && h>0 && w<=1920 && h<=1920 && w*h<=1920*1080,"dimensions");

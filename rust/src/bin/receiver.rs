@@ -1,3 +1,4 @@
+#[path="../direct/gpu.rs"] mod gpu;
 #![cfg_attr(not(test),windows_subsystem="windows")]
 #[path="../direct/server.rs"] mod server;
 #[path="../direct/video.rs"] mod video;
