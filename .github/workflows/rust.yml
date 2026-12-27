@@ -20,6 +20,7 @@ jobs:
         with:
           workspaces: rust
           cache-on-failure: true
+          key: native-gui
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -30,7 +31,10 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           python model.py
       - run: cargo build --release
-      - run: cargo test --release --locked -- --nocapture
+      - name: Compilar testes
+        run: cargo test --release --locked --no-run
+      - name: Testes curtos
+        run: cargo test --release --locked -- --nocapture
         timeout-minutes: 3
       - name: Abrir e fechar interface isolada
         timeout-minutes: 1

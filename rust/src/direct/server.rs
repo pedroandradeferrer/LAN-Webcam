@@ -135,7 +135,7 @@ impl Server {
                     let reason=if fails>=5 {"slow"}else if token.len()==64{"trust"}else{"pin"};
                     let _=timeout(Duration::from_secs(1),ws.close(Some(CloseFrame{code:CloseCode::Policy,reason:reason.into()}))).await;
                     if fails>=5 {
-                        status="Muitas tentativas. Novo PIN em 60 s.".into();
+                        status="Muitas tentativas. Aguarde 60 s.".into();
                         let _=self.ui.send(Screen::Idle("------".into(),fingerprint.clone(),status.clone(),self.trust.pin.is_some(),self.trust.device.is_some()));
                         tokio::time::sleep(Duration::from_secs(60)).await;
                         fails=0;status.clear();
@@ -165,7 +165,7 @@ impl Server {
                 };
                 let _=send(&mut ws,json!({"type":"terminate"})).await;
                 timeout(Duration::from_secs(5),pc.close()).await??;
-                status=if result.is_ok() {"Sessao encerrada."} else {"Sem video. Confira H.264, rede e PIN."}.into();
+                status=if result.is_ok() {"Sessão encerrada."} else {"Sem vídeo. Confira H.264, rede e PIN."}.into();
                 break;
             }
         }

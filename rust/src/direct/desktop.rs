@@ -9,7 +9,7 @@ const CARD:Color=Color::from_rgb(19,28,40);
 const INK:Color=Color::from_rgb(11,15,22);
 const LINE:Color=Color::from_rgb(42,56,74);
 
-fn card()->e::Frame{e::Frame::new().fill(CARD).inner_margin(18).stroke(e::Stroke::new(1.,LINE)).corner_radius(12)}
+fn card()->e::Frame{e::Frame::new().fill(CARD).inner_margin(18).stroke(e::Stroke::new(1.0f32,LINE)).corner_radius(12)}
 fn section(ui:&mut Ui,text:&str){
     ui.label(RichText::new(text).size(11.).strong().color(MUTED));
     ui.add_space(3.);
