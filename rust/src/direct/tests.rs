@@ -109,3 +109,31 @@ async fn session()->Result<()>{
     task.await??;
     Ok(())
 }
+
+#[test]
+fn full_hd_buffers(){
+    let (w,h)=(1920,1080);
+    let mut rgb:Vec<u8>=(0..w*h*3).map(|i|i as u8).collect();
+    let (out,rx)=tokio::sync::watch::channel(None);
+    let mut spare=Vec::new();
+    video::publish(&rgb,w,h,&out,&mut spare);
+    let held=rx.borrow().clone().unwrap();
+    rgb[0]=255;
+    video::publish(&rgb,w,h,&out,&mut spare);
+    assert!(spare.is_empty());
+    assert_eq!(held.pixels[0],0x000102);
+    drop(held);
+    let mut pointers=std::collections::HashSet::new();
+    for i in 0..60 {
+        rgb[1]=i;
+        video::publish(&rgb,w,h,&out,&mut spare);
+        let frame=rx.borrow().clone().unwrap();
+        assert_eq!(frame.pixels[0],0xff0002 | (i as u32)<<8);
+        assert_eq!(frame.pixels.len(),w*h);
+        pointers.insert(frame.pixels.as_ptr());
+        assert!(spare.capacity()>=w*h);
+    }
+    assert_eq!(pointers.len(),2);
+    video::publish(&[4,5,6],1,1,&out,&mut spare);
+    assert_eq!(rx.borrow().as_ref().unwrap().pixels,[0x040506]);
+}

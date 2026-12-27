@@ -37,9 +37,21 @@ pub async fn peer(ip:Ipv4Addr)->Result<Arc<RTCPeerConnection>> {
     Ok(Arc::new(api.new_peer_connection(RTCConfiguration::default()).await?))
 }
 
-fn decode(mut rx:mpsc::Receiver<Vec<u8>>,out:Output,refresh:Arc<std::sync::atomic::AtomicBool>)->Result<()>{
+// Recycle only frames the window has already released.
+pub(super) fn publish(rgb:&[u8],w:usize,h:usize,out:&Output,spare:&mut Vec<u32>){
+    let mut pixels=std::mem::take(spare);
+    pixels.clear();
+    pixels.extend(rgb.chunks_exact(3).map(|p|u32::from_be_bytes([0,p[0],p[1],p[2]])));
+    let old=out.send_replace(Some(Arc::new(Frame{w,h,pixels})));
+    if let Some(frame)=old.and_then(Arc::into_inner){
+        *spare=frame.pixels;
+    }
+}
+
+fn decode(mut rx:mpsc::Receiver<bytes::Bytes>,out:Output,refresh:Arc<std::sync::atomic::AtomicBool>)->Result<()>{
     let mut decoder=Decoder::new()?;
     let mut rgb=Vec::new();
+    let mut spare=Vec::new();
     while let Some(data)=rx.blocking_recv(){
         match decoder.decode(&data){
             Ok(Some(yuv))=>{
@@ -47,8 +59,7 @@ fn decode(mut rx:mpsc::Receiver<Vec<u8>>,out:Output,refresh:Arc<std::sync::atomi
                 ensure!(w>0 && h>0 && w<=1920 && h<=1920 && w*h<=1920*1080,"dimensions");
                 rgb.resize(w*h*3,0);
                 yuv.write_rgb8(&mut rgb);
-                let pixels=rgb.chunks_exact(3).map(|p|u32::from_be_bytes([0,p[0],p[1],p[2]])).collect();
-                out.send_replace(Some(Arc::new(Frame{w,h,pixels})));
+                publish(&rgb,w,h,&out,&mut spare);
             }
             Ok(None)=>(),
             Err(_)=>refresh.store(true,std::sync::atomic::Ordering::Release),
@@ -78,7 +89,7 @@ async fn ingest(track:Arc<TrackRemote>,pc:std::sync::Weak<RTCPeerConnection>,out
             if sample.prev_dropped_packets>0 || refresh.swap(false,std::sync::atomic::Ordering::AcqRel){waiting=true;}
             let idr=sample.data.windows(4).any(|n| n[..3]==[0,0,1] && n[3]&31==5);
             if waiting && !idr {continue;}
-            waiting=tx.try_send(sample.data.to_vec()).is_err();
+            waiting=tx.try_send(sample.data).is_err();
         }
         if waiting && last.elapsed()>=Duration::from_millis(500){
             let Some(conn)=pc.upgrade() else {break};
