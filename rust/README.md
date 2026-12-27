@@ -11,13 +11,25 @@ O `receiver.exe` recebe vídeo H.264 diretamente do APK Android 0.4.0. O program
 
 O certificado muda a cada abertura. A conexão salva do receptor anterior não serve para este protótipo. Use uma rede privada de confiança com TCP 8273 e UDP local permitidos. O receptor usa WSS e WebRTC sem servidores STUN ou TURN externos. Não abra portas no roteador.
 
+## OBS Studio
+
+Pressione O na janela do receptor para copiar o endereço. No OBS, adicione uma fonte **Navegador**, cole a URL e use 1920 × 1080 para paisagem ou 1080 × 1920 para retrato. Para usar no Meet, inicie a câmera virtual do OBS e selecione OBS Virtual Camera no Meet.
+
+O servidor de saída só escuta em 127.0.0.1 na porta TCP 8272. O link dá acesso ao vídeo enquanto o receptor estiver aberto, inclusive após trocar de celular. Não o compartilhe. Ao reabrir o programa, copie a nova URL para a fonte. Se a porta estiver ocupada, feche o outro receptor e reabra o Rust.
+
+A página pede até 30 imagens JPEG por segundo, sem áudio. Há compressão adicional e uso de CPU enquanto a fonte estiver ativa. A saída mantém a proporção. Uma fonte vertical numa cena horizontal deixa espaço nas laterais.
+
+## Decodificação
+
+O Windows tenta abrir o decodificador H.264 do Media Foundation com Direct3D 11. O caminho acelerado requer superfícies NV12 do dispositivo de vídeo. A leitura dos pixels e a conversão de cor ainda passam pela CPU. Em caso de falha, o receptor usa o OpenH264 até a próxima sessão.
+
 ## Limites
 
-Uma câmera por vez, vídeo H.264 até 1920 × 1080 ou 1080 × 1920, taxa solicitada de 3,5 Mbps. Ainda faltam saída para OBS, efeitos, áudio, controles da câmera e pareamento persistente. O Windows limita a memória comprometida do processo a 768 MiB. Se o limite for atingido o programa pode fechar.
+Uma câmera por vez, vídeo H.264 até 1920 × 1080 ou 1080 × 1920, taxa solicitada de 3,5 Mbps. Ainda faltam efeitos, áudio, controles da câmera e pareamento persistente. O Windows limita a memória comprometida do processo a 768 MiB. Se o limite for atingido o programa pode fechar.
 
 ## Validação
 
-O GitHub Actions compila no Windows e executa os testes em Rust. O teste de vídeo conecta dois participantes WebRTC no mesmo runner e compara as cores após a decodificação. Isso não mede desempenho em Wi-Fi nem valida o codificador de um aparelho específico.
+Para compilar, use o Rust MSVC de 64 bits com Visual C++ e Windows SDK. O GitHub Actions compila no Windows e executa os testes em Rust. O teste de vídeo conecta dois participantes WebRTC no mesmo runner e compara as cores após a decodificação. Isso não mede desempenho em Wi-Fi nem valida o codificador de um aparelho específico.
 
 ## Visualizador antigo
 

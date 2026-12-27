@@ -36,9 +36,20 @@ impl Drop for Bridge {
 }
 async fn page(State(o):State<Output>,headers:HeaderMap)->Response{
     if headers.get("host").and_then(|v|v.to_str().ok())!=Some(&o.host){return StatusCode::FORBIDDEN.into_response()}
+    #[cfg(not(test))]
+    let html=include_str!("obs.html");
+    #[cfg(test)]
+    let html=concat!(include_str!("obs.html"),r#"<script>
+    const probe=setInterval(()=>{
+      const p=ctx.getImageData(0,0,1,1).data;
+      if(canvas.width===32 && canvas.height===64 && p[0]>240 && p[2]<10){
+        document.body.dataset.result='pass';clearInterval(probe);
+      }
+    },20);
+    </script>"#);
     ([("cache-control","no-store"),("referrer-policy","no-referrer"),
         ("content-security-policy","default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")],
-        Html(include_str!("obs.html"))).into_response()
+        Html(html)).into_response()
 }
 async fn frame(State(o):State<Output>,headers:HeaderMap)->Response{
     if headers.get("host").and_then(|v|v.to_str().ok())!=Some(&o.host) ||
@@ -103,4 +114,21 @@ mod tests{
         b.set(None);
         assert!(request(&b,"/frame",auth).await.starts_with(b"HTTP/1.1 204"));
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn chromium_canvas(){
+    use std::time::Duration;
+    let b=Bridge::bind(0).await.unwrap();
+    let (_tx,rx)=watch::channel(Some(Arc::new(Frame{w:32,h:64,pixels:vec![0xff0000;2048]})));
+    b.set(Some(rx));
+    let profile=std::env::temp_dir().join(format!("lan-test-{}",rand::random::<u64>()));
+    let command=tokio::process::Command::new(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+        .args(["--headless","--no-first-run","--disable-background-networking","--disable-gpu","--dump-dom","--virtual-time-budget=1500"])
+        .arg(format!("--user-data-dir={}",profile.display())).arg(&b.url)
+        .kill_on_drop(true).output();
+    let output=tokio::time::timeout(Duration::from_secs(30),command).await.unwrap().unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("data-result=\"pass\""),"canvas did not display red portrait frame");
 }

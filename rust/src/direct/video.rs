@@ -13,6 +13,8 @@ use webrtc::{
  track::track_remote::TrackRemote,
 };
 
+pub static HARDWARE:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+
 pub struct Frame {pub w:usize,pub h:usize,pub pixels:Vec<u32>}
 pub type Output=watch::Sender<Option<Arc<Frame>>>;
 
@@ -49,6 +51,7 @@ pub(super) fn publish(rgb:&[u8],w:usize,h:usize,out:&Output,spare:&mut Vec<u32>)
 }
 
 fn decode(mut rx:mpsc::Receiver<bytes::Bytes>,out:Output,refresh:Arc<std::sync::atomic::AtomicBool>)->Result<()>{
+    HARDWARE.store(false,std::sync::atomic::Ordering::Relaxed);
     let mut gpu=super::gpu::Gpu::new();
     let mut decoder=None;
     let mut rgb=Vec::new();
@@ -57,12 +60,14 @@ fn decode(mut rx:mpsc::Receiver<bytes::Bytes>,out:Output,refresh:Arc<std::sync::
         if let Some(hw)=gpu.as_mut(){
             match hw.decode(&data,&mut rgb){
                 Ok(Some((w,h)))=>{
+                    HARDWARE.store(true,std::sync::atomic::Ordering::Relaxed);
                     publish(&rgb,w,h,&out,&mut spare);
                     #[cfg(test)] println!("D3D11 texture decoded");
                     continue;
                 }
                 Ok(None)=>continue,
                 Err(())=>{
+                    HARDWARE.store(false,std::sync::atomic::Ordering::Relaxed);
                     gpu=None;
                     refresh.store(true,std::sync::atomic::Ordering::Release);
                     if !data.windows(4).any(|n|n[..3]==[0,0,1] && n[3]&31==5){continue;}

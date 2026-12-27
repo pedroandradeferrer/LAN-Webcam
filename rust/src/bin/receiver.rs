@@ -81,10 +81,13 @@ fn main()->Result<()>{
     });
     let mut confirm=None;
     let mut video=None;
+    let mut shown=None;
     let mut active=false;
     while win.is_open() && !win.is_key_down(Key::Escape){
         if let Ok(event)=events.try_recv(){
             confirm=None;video=None;active=false;
+            shown=None;
+            if bridge.is_some(){win.set_title(title);}
             if let Some(b)=&bridge{b.set(None);}
             let lines=match event{
                 Screen::Idle(pin,hash,status)=>vec![format!("LAN Webcam   {ip}"),format!("PIN   {pin}"),
@@ -115,6 +118,13 @@ fn main()->Result<()>{
         if let Some(rx)=video.as_mut(){
             if rx.has_changed().unwrap_or(false){
                 if let Some(f)=rx.borrow_and_update().clone(){
+                    let hw=video::HARDWARE.load(std::sync::atomic::Ordering::Relaxed);
+                    if shown!=Some(hw){
+                        shown=Some(hw);
+                        let mode=if hw{"D3D11"}else{"OpenH264 (CPU)"};
+                        let obs=if bridge.is_some(){"O copiar URL OBS"}else{"OBS indisponivel"};
+                        win.set_title(&format!("LAN Webcam | {mode} | {obs} | S parar | Esc sair"));
+                    }
                     win.update_with_buffer(&f.pixels,f.w,f.h)?;
                     continue;
                 }
