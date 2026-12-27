@@ -3,6 +3,8 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <d3d10.h>
+#include <dxgi1_2.h>
+#include <cstdio>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mferror.h>
@@ -10,7 +12,14 @@
 #include <wrl/client.h>
 #include <new>
 using Microsoft::WRL::ComPtr;
-#define CHECK(call) do { if(FAILED(call)) return -1; } while(false)
+static thread_local char diagnostic[384];
+static thread_local UINT vendor,model;
+static int fail(const char* step,HRESULT hr){
+    snprintf(diagnostic,sizeof(diagnostic),"%04X:%04X %s 0x%08X",vendor,model,step,static_cast<unsigned>(hr));
+    return -1;
+}
+extern "C" const char* gpu_status(){ return diagnostic; }
+#define CHECK(call) do { HRESULT resultCode=(call); if(FAILED(resultCode)) return fail(#call,resultCode); } while(false)
 
 struct Decoder {
     bool com=false, mf=false;
@@ -36,20 +45,55 @@ struct Decoder {
             if(id!=MFVideoFormat_NV12) continue;
             CHECK(transform->SetOutputType(0,type.Get(),0));
             CHECK(MFGetAttributeSize(type.Get(),MF_MT_FRAME_SIZE,&w,&h));
-            if(!w || !h || w>1920 || h>1920 || w*h>1920*1088 || (w|h)&1) return -1;
+            if(!w || !h || w>1920 || h>1920 || w*h>1920*1088 || (w|h)&1) return fail("frame size",E_INVALIDARG);
             MFT_OUTPUT_STREAM_INFO info{};
             CHECK(transform->GetOutputStreamInfo(0,&info));
-            return (info.dwFlags&MFT_OUTPUT_STREAM_PROVIDES_SAMPLES)?0:-1;
+            return (info.dwFlags&(MFT_OUTPUT_STREAM_PROVIDES_SAMPLES|MFT_OUTPUT_STREAM_CAN_PROVIDE_SAMPLES))?0:fail("output allocation",E_NOTIMPL);
         }
-        return -1;
+        return fail("NV12 output type",MF_E_INVALIDMEDIATYPE);
     }
-    int init(){
+    int choose(UINT width,UINT height){
+        ComPtr<IDXGIFactory1> factory;
+        CHECK(CreateDXGIFactory1(IID_PPV_ARGS(&factory)));
+        HRESULT last=DXGI_ERROR_UNSUPPORTED;
+        SIZE_T best=0;
+        for(UINT index=0;index<16;index++){
+            ComPtr<IDXGIAdapter1> adapter;
+            if(FAILED(factory->EnumAdapters1(index,&adapter))) break;
+            DXGI_ADAPTER_DESC1 desc{};
+            if(FAILED(adapter->GetDesc1(&desc)) || (desc.Flags&DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
+            ComPtr<ID3D11Device> candidate;
+            ComPtr<ID3D11DeviceContext> ctx;
+            last=D3D11CreateDevice(adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                nullptr,0,D3D11_SDK_VERSION,&candidate,nullptr,&ctx);
+            if(FAILED(last)) continue;
+            ComPtr<ID3D11VideoDevice> video;
+            last=candidate.As(&video);
+            if(FAILED(last))continue;
+            D3D11_VIDEO_DECODER_DESC stream{};
+            stream.Guid=D3D11_DECODER_PROFILE_H264_VLD_NOFGT;
+            stream.SampleWidth=(width+15)&~15u;
+            stream.SampleHeight=(height+15)&~15u;
+            stream.OutputFormat=DXGI_FORMAT_NV12;
+            UINT count=0;
+            last=video->GetVideoDecoderConfigCount(&stream,&count);
+            if(FAILED(last)||!count|| (device && best>=desc.DedicatedVideoMemory))continue;
+            best=desc.DedicatedVideoMemory;
+            vendor=desc.VendorId;model=desc.DeviceId;
+            device=candidate;context=ctx;
+        }
+        if(!device)return fail("D3D11 H264 NV12",FAILED(last)?last:DXGI_ERROR_UNSUPPORTED);
+        snprintf(diagnostic,sizeof(diagnostic),"%04X:%04X D3D11",vendor,model);
+        return 0;
+    }
+    int init(UINT width,UINT height){
+        vendor=model=0;
         CHECK(CoInitializeEx(nullptr,COINIT_MULTITHREADED)); com=true;
         CHECK(MFStartup(MF_VERSION)); mf=true;
-        CHECK(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-            nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&context));
+        if(choose(width,height)<0)return -1;
         ComPtr<ID3D10Multithread> lock;
-        CHECK(device.As(&lock)); lock->SetMultithreadProtected(TRUE);
+        if(FAILED(context.As(&lock))) {CHECK(device.As(&lock));}
+        lock->SetMultithreadProtected(TRUE);
         UINT token;
         CHECK(MFCreateDXGIDeviceManager(&token,&manager));
         CHECK(manager->ResetDevice(device.Get(),token));
@@ -62,7 +106,7 @@ struct Decoder {
         CHECK(type->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video));
         CHECK(type->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_H264));
         CHECK(type->SetUINT32(MF_MT_INTERLACE_MODE,MFVideoInterlace_Progressive));
-        CHECK(MFSetAttributeSize(type.Get(),MF_MT_FRAME_SIZE,1280,720));
+        CHECK(MFSetAttributeSize(type.Get(),MF_MT_FRAME_SIZE,width,height));
         CHECK(MFSetAttributeRatio(type.Get(),MF_MT_FRAME_RATE,30,1));
         CHECK(transform->SetInputType(0,type.Get(),0));
         if(format()<0) return -1;
@@ -82,7 +126,7 @@ struct Decoder {
         D3D11_TEXTURE2D_DESC desc{};
         texture->GetDesc(&desc);
         if(desc.Format!=DXGI_FORMAT_NV12 || desc.Width<w || desc.Height<h ||
-           desc.Width>2048 || desc.Height>2048 || w*h*3/2>cap) return -1;
+           desc.Width>2048 || desc.Height>2048 || w*h*3/2>cap) return fail("NV12 surface",E_INVALIDARG);
         if(!staging || desc.Width!=sw || desc.Height!=sh){
             staging.Reset(); sw=desc.Width; sh=desc.Height;
             desc.Usage=D3D11_USAGE_STAGING; desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
@@ -119,16 +163,16 @@ struct Decoder {
             ComPtr<IMFSample> frame; frame.Attach(out.pSample);
             if(hr==MF_E_TRANSFORM_NEED_MORE_INPUT) return result;
             if(hr==MF_E_TRANSFORM_STREAM_CHANGE){if(format()<0)return -1; continue;}
-            if(FAILED(hr)||!frame) return -1;
+            if(FAILED(hr)||!frame) return fail("ProcessOutput",FAILED(hr)?hr:E_UNEXPECTED);
             result=read(frame.Get(),dst,cap,size);
             if(result<0) return -1;
         }
-        return -1;
+        return fail("output loop",E_UNEXPECTED);
     }
 };
-extern "C" Decoder* gpu_open(){
+extern "C" Decoder* gpu_open(UINT width,UINT height){
     auto p=new(std::nothrow) Decoder();
-    if(p && p->init()<0){delete p;return nullptr;}
+    if(p && p->init(width,height)<0){delete p;return nullptr;}
     return p;
 }
 extern "C" void gpu_close(Decoder* p){delete p;}

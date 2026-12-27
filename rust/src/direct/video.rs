@@ -53,11 +53,25 @@ pub(super) fn publish(rgb:&[u8],w:usize,h:usize,out:&Output,spare:&mut Vec<u32>)
 
 fn decode(mut rx:mpsc::Receiver<bytes::Bytes>,out:Output,refresh:Arc<std::sync::atomic::AtomicBool>)->Result<()>{
     HARDWARE.store(false,std::sync::atomic::Ordering::Relaxed);
-    let mut gpu=super::gpu::Gpu::new();
+    let mut gpu:Option<super::gpu::Gpu>=None;
+    let mut probe=true;
     let mut decoder=None;
     let mut rgb=Vec::new();
     let mut spare=Vec::new();
     while let Some(data)=rx.blocking_recv(){
+        // Read actual visible dimensions from the first decodable IDR, including portrait.
+        if probe {
+            let mut initial=Decoder::new()?;
+            let dimensions=match initial.decode(&data){
+                Ok(Some(yuv))=>yuv.dimensions(),
+                _=>{refresh.store(true,std::sync::atomic::Ordering::Release);continue}
+            };
+            let (w,h)=dimensions;
+            ensure!(w>0 && h>0 && w<=1920 && h<=1920 && w*h<=1920*1088,"dimensions");
+            drop(initial);
+            probe=false;
+            gpu=super::gpu::Gpu::new(w,h);
+        }
         if let Some(hw)=gpu.as_mut(){
             match hw.decode(&data,&mut rgb){
                 Ok(Some((w,h)))=>{

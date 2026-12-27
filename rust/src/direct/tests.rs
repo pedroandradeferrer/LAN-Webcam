@@ -64,7 +64,7 @@ async fn session()->Result<()>{
     assert_eq!(peer,ip);
     tx.send(true).unwrap();
     assert_eq!(next(&mut ws).await?["type"],"ready");
-    let Some(Screen::Video(mut frames))=events.recv().await else {panic!("video")};
+    let Some(Screen::Video(mut frames,control,mut health))=events.recv().await else {panic!("video")};
     let sender=video::peer(ip).await?;
     let track=Arc::new(TrackLocalStaticSample::new(RTCRtpCodecCapability{
         mime_type:"video/H264".into(),clock_rate:90000,
@@ -85,6 +85,11 @@ async fn session()->Result<()>{
     assert_eq!(answer["type"],"answer");
     sender.set_remote_description(RTCSessionDescription::answer(answer["sdp"].as_str().unwrap().into())?).await?;
     assert_eq!(next(&mut ws).await?["type"],"profile");
+    control.send_replace(6000);
+    assert_eq!(next(&mut ws).await?["rate"],6000);
+    ws.send(Message::Text(json!({"type":"health","power":"1","charge":"2","percent":"65"}).to_string())).await?;
+    health.changed().await?;
+    assert_eq!(&*health.borrow(),"65% carregando");
     timeout(Duration::from_secs(12),async{
         while sender.connection_state()!=RTCPeerConnectionState::Connected{sleep(Duration::from_millis(30)).await;}
     }).await.expect("ICE / DTLS");
@@ -136,4 +141,12 @@ fn full_hd_buffers(){
     assert_eq!(pointers.len(),2);
     video::publish(&[4,5,6],1,1,&out,&mut spare);
     assert_eq!(rx.borrow().as_ref().unwrap().pixels,[0x040506]);
+}
+
+#[test]
+fn phone_power(){
+    assert_eq!(battery(&json!({"percent":"100","charge":"5","power":"1"})).unwrap(),"100% cheia");
+    assert_eq!(battery(&json!({"percent":"70","charge":"4","power":"2"})).unwrap(),"70% na tomada");
+    assert_eq!(battery(&json!({"percent":"53","charge":"3","power":"0"})).unwrap(),"53%");
+    assert!(battery(&json!({"percent":"101","power":"1"})).is_none());
 }

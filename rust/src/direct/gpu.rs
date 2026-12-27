@@ -1,6 +1,7 @@
 use std::{ffi::c_void,ptr::NonNull};
 extern "C" {
-    fn gpu_open()->*mut c_void;
+    fn gpu_status()->*const std::ffi::c_char;
+    fn gpu_open(w:u32,h:u32)->*mut c_void;
     fn gpu_close(p:*mut c_void);
     fn gpu_push(p:*mut c_void,data:*const u8,n:u32,dst:*mut u8,cap:u32,size:*mut u32)->i32;
 }
@@ -10,9 +11,20 @@ pub struct Gpu { handle:NonNull<c_void>, nv12:Vec<u8>, pending:u32 }
 impl Drop for Gpu{
     fn drop(&mut self){unsafe{gpu_close(self.handle.as_ptr())}}
 }
+static DETAIL:std::sync::Mutex<String>=std::sync::Mutex::new(String::new());
+pub fn status()->String{DETAIL.lock().unwrap().clone()}
+fn report(stage:&str){
+    // Copy the thread-local diagnostic before releasing the decoder thread.
+    let info=unsafe{std::ffi::CStr::from_ptr(gpu_status())}.to_string_lossy();
+    let message=format!("{stage} {info}");
+    #[cfg(test)] println!("GPU {message}");
+    *DETAIL.lock().unwrap()=message;
+}
 impl Gpu{
-    pub fn new()->Option<Self>{
-        let handle=NonNull::new(unsafe{gpu_open()})?;
+    pub fn new(w:usize,h:usize)->Option<Self>{
+        let ptr=unsafe{gpu_open(w as u32,h as u32)};
+        report(&format!("{w}x{h} {}",if ptr.is_null(){"init failed"}else{"init"}));
+        let handle=NonNull::new(ptr)?;
         Some(Self{handle,nv12:vec![0;1920*1088*3/2],pending:0})
     }
     pub fn decode(&mut self,data:&[u8],rgb:&mut Vec<u8>)->Result<Option<(usize,usize)>,()>{
@@ -23,7 +35,7 @@ impl Gpu{
             self.nv12.as_mut_ptr(),self.nv12.len() as u32,dims.as_mut_ptr())};
         self.pending+=1;
         if result==0 && self.pending<24{return Ok(None)}
-        if result!=1{return Err(())}
+        if result!=1{report(if result==0{"timeout"}else{"decode failed"});return Err(())}
         self.pending=0;
         let [w,h]=dims.map(|n|n as usize);
         if w==0 || h==0 || w>1920 || h>1920 || (w|h)&1!=0 || w*h>1920*1088{return Err(())}

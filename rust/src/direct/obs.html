@@ -9,7 +9,7 @@ async function draw(){
   let delay=33;
   try{
     const r=await fetch('/frame',{headers,cache:'no-store',signal:AbortSignal.timeout(2500)});
-    if(r.status===429) return;
+    if(r.status===304 || r.status===429) return;
     if(r.status!==200) throw Error();
     const bitmap=await createImageBitmap(await r.blob());
     try{
@@ -17,8 +17,10 @@ async function draw(){
         canvas.width=bitmap.width; canvas.height=bitmap.height;
       }
       ctx.drawImage(bitmap,0,0);
+      headers['If-None-Match']=r.headers.get('ETag');
     }finally{bitmap.close()}
   }catch{
+    delete headers["If-None-Match"];
     ctx.clearRect(0,0,canvas.width,canvas.height);
     delay=250;
   }finally{setTimeout(draw,Math.max(0,delay+start-performance.now()))}

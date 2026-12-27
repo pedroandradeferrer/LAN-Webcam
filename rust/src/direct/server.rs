@@ -15,8 +15,19 @@ pub const PORT:u16=8273;
 pub enum Screen {
     Idle(String,String,String), // pin, fingerprint, last status
     Confirm(Ipv4Addr,tokio::sync::oneshot::Sender<bool>),
-    Video(watch::Receiver<Option<Arc<Frame>>>),
+    Video(watch::Receiver<Option<Arc<Frame>>>,watch::Sender<u32>,watch::Receiver<String>),
     Fatal,
+}
+pub const RATES:[u32;5]=[1500,3500,6000,10000,15000];
+pub fn battery(m:&Value)->Option<String>{
+    let percent=m["percent"].as_str()?.parse::<u8>().ok()?;
+    if percent>100{return None}
+    let state=match m["charge"].as_str(){
+        Some("2")=>" carregando",Some("5")=>" cheia",
+        _ if m["power"].as_str()?.parse::<u8>().ok()?>0=>" na tomada",
+        _=>""
+    };
+    Some(format!("{percent}%{state}"))
 }
 pub struct Server {
     pub ip:Ipv4Addr,
@@ -137,7 +148,9 @@ impl Server {
         let (fail,mut failed)=mpsc::channel(1);
         video::attach(pc,tx,fail);
         send(ws,json!({"type":"ready","device":null})).await?;
-        let _=ui.send(Screen::Video(rx.clone()));
+        let (control,mut rate)=watch::channel(3500u32);
+        let (power,health)=watch::channel(String::new());
+        let _=ui.send(Screen::Video(rx.clone(),control,health));
         let mut offered=false;
         let mut candidates=0;
         let mut last=Instant::now();
@@ -147,6 +160,10 @@ impl Server {
                 _=tokio::time::sleep_until(last+Duration::from_secs(25))=>anyhow::bail!("no frames"),
                 _=failed.recv()=>anyhow::bail!("track ended"),
                 res=frames.changed()=>{res?;last=Instant::now();},
+                Ok(())=rate.changed(),if offered=>{
+                    let target=*rate.borrow_and_update();
+                    if RATES.contains(&target){send(ws,json!({"type":"profile","rate":target})).await?;}
+                },
                 msg=read(ws)=>{
                     let m=msg?;
                     match m["type"].as_str(){
@@ -174,7 +191,8 @@ impl Server {
                                 pc.add_ice_candidate(RTCIceCandidateInit{candidate:line.into(),sdp_mid:Some("0".into()),sdp_mline_index:Some(0),..Default::default()}).await?;
                             }
                         }
-                        Some("ping"|"health"|"controls"|"unsupported")=>(),
+                        Some("health")=>{if let Some(text)=battery(&m){power.send_replace(text);}},
+                        Some("ping"|"controls"|"unsupported")=>(),
                         _=>anyhow::bail!("invalid message")
                     }
                 }

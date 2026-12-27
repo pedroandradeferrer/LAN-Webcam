@@ -8,6 +8,7 @@ type Source=watch::Receiver<Option<Arc<Frame>>>;
 struct Output {
     source:Arc<Mutex<Option<Source>>>,
     encoder:Arc<Semaphore>,
+    last:Arc<Mutex<(std::sync::Weak<Frame>,String)>>,
     host:String,
     auth:String,
 }
@@ -22,7 +23,7 @@ impl Bridge {
         let host=listener.local_addr()?.to_string();
         let token=rand::random::<[u8;32]>().iter().map(|b|format!("{b:02x}")).collect::<String>();
         let url=format!("http://{host}/#{token}");
-        let output=Output{source:Default::default(),encoder:Arc::new(Semaphore::new(1)),host,auth:format!("Bearer {token}")};
+        let output=Output{last:Default::default(),source:Default::default(),encoder:Arc::new(Semaphore::new(1)),host,auth:format!("Bearer {token}")};
         let app=Router::new().route("/",get(page)).route("/frame",get(frame)).with_state(output.clone());
         let task=tokio::spawn(async move{let _=axum::serve(listener,app).await;});
         Ok(Self{url,output,task})
@@ -60,6 +61,13 @@ async fn frame(State(o):State<Output>,headers:HeaderMap)->Response{
     let Some(mut rx)=o.source.lock().unwrap().clone() else{return StatusCode::NO_CONTENT.into_response()};
     if rx.has_changed().is_err(){return StatusCode::NO_CONTENT.into_response()}
     let Some(f)=rx.borrow_and_update().clone() else{return StatusCode::NO_CONTENT.into_response()};
+    let weak=Arc::downgrade(&f);
+    {
+        let last=o.last.lock().unwrap();
+        if last.0.ptr_eq(&weak) && headers.get("if-none-match").and_then(|v|v.to_str().ok())==Some(last.1.as_str()){
+            return StatusCode::NOT_MODIFIED.into_response()
+        }
+    }
     let result=tokio::task::spawn_blocking(move||{
         let _permit=permit;
         let mut jpg=Vec::new();
@@ -71,7 +79,11 @@ async fn frame(State(o):State<Output>,headers:HeaderMap)->Response{
         return StatusCode::NO_CONTENT.into_response()
     }
     match result{
-        Ok(Ok(data))=>([("content-type","image/jpeg"),("cache-control","no-store")],data).into_response(),
+        Ok(Ok(data))=>{
+            let tag=format!("\"{:016x}\"",rand::random::<u64>());
+            *o.last.lock().unwrap()=(weak,tag.clone());
+            ([("content-type","image/jpeg"),("cache-control","no-store"),("etag",tag.as_str())],data).into_response()
+        },
         _=>StatusCode::INTERNAL_SERVER_ERROR.into_response()
     }
 }
@@ -102,6 +114,9 @@ mod tests{
             tx.send_replace(Some(Arc::new(Frame{w:32,h:64,pixels:vec![pixel;32*64]})));
             let bytes=request(&b,"/frame",auth).await;
             assert!(bytes.starts_with(b"HTTP/1.1 200"));
+            let tag=b.output.last.lock().unwrap().1.clone();
+            let unchanged=request(&b,"/frame",&format!("{auth}\r\nIf-None-Match: {tag}")).await;
+            assert!(unchanged.starts_with(b"HTTP/1.1 304"));
             let offset=bytes.windows(4).position(|x|x==b"\r\n\r\n").unwrap()+4;
             let img=image::load_from_memory(&bytes[offset..]).unwrap().into_rgb8();
             assert_eq!(img.dimensions(),(32,64));

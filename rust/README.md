@@ -19,9 +19,16 @@ O servidor de saída só escuta em 127.0.0.1 na porta TCP 8272. O link dá acess
 
 A página pede até 30 imagens JPEG por segundo, sem áudio. Há compressão adicional e uso de CPU enquanto a fonte estiver ativa. A saída mantém a proporção. Uma fonte vertical numa cena horizontal deixa espaço nas laterais.
 
+## Controles durante a transmissão
+
+- **1 a 5** solicitam ao Android limites de 1,5 / 3,5 / 6 / 10 / 15 Mbps. O título indica o valor solicitado. A taxa efetiva depende da rede e do aparelho.
+- **P** pausa ou retoma a prévia. Minimizar suspende o desenho do vídeo. A prévia usa até cerca de 15 FPS e a fonte OBS continua solicitando até 30 FPS.
+- **D** copia os detalhes do diagnóstico de vídeo. A mensagem contém a resolução de entrada, a etapa do decodificador e, quando disponível, o código da falha. Não inclui PIN ou endereço de conexão.
+- A barra de título informa a resolução, o caminho de vídeo e a bateria quando o celular envia os dados. O indicador distingue carregamento, bateria cheia e alimentação externa sem carga.
+
 ## Decodificação
 
-O Windows tenta abrir o decodificador H.264 do Media Foundation com Direct3D 11. O caminho acelerado requer superfícies NV12 do dispositivo de vídeo. A leitura dos pixels e a conversão de cor ainda passam pela CPU. Em caso de falha, o receptor usa o OpenH264 até a próxima sessão.
+Após ler o tamanho real do primeiro quadro com o OpenH264, o Windows tenta abrir o decodificador H.264 do Media Foundation com Direct3D 11. O caminho acelerado requer superfícies NV12 do dispositivo de vídeo. A leitura dos pixels e a conversão de cor ainda passam pela CPU. Em caso de falha, o receptor usa o OpenH264 até a próxima sessão.
 
 ## Limites
 

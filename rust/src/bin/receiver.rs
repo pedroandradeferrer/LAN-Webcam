@@ -43,6 +43,9 @@ fn panel(win:&mut Window,lines:&[String])->Result<()>{
     Ok(())
 }
 
+#[link(name="user32")]
+extern "system" { fn IsIconic(hwnd:*mut std::ffi::c_void)->i32; }
+
 fn main()->Result<()>{
     let mut win=Window::new("LAN Webcam | Rust | S parar | Esc sair",960,540,minifb::WindowOptions{
         resize:true,scale_mode:minifb::ScaleMode::AspectRatioStretch,..Default::default()
@@ -83,11 +86,15 @@ fn main()->Result<()>{
     let mut confirm=None;
     let mut video=None;
     let mut scaled=Vec::new();
+    let mut settings=None;
+    let mut paused=false;
+    let mut next_preview=std::time::Instant::now();
+    let mut notice=None;
     let mut shown=None;
     let mut active=false;
     while win.is_open() && !win.is_key_down(Key::Escape){
         if let Ok(event)=events.try_recv(){
-            confirm=None;video=None;active=false;
+            confirm=None;video=None;active=false;settings=None;paused=false;notice=None;
             shown=None;
             if bridge.is_some(){win.set_title(title);}
             if let Some(b)=&bridge{b.set(None);}
@@ -96,7 +103,7 @@ fn main()->Result<()>{
                     "Use um novo pareamento no Android.".into(),"Confira o SHA-256 antes de aceitar".into(),
                     hash[..32].into(),hash[32..].into(),status],
                 Screen::Confirm(addr,tx)=>{confirm=Some(tx);vec![format!("Pedido de {addr}"),"A aceitar    N recusar".into()]},
-                Screen::Video(rx)=>{if let Some(b)=&bridge{b.set(Some(rx.clone()));}video=Some(rx);active=true;vec!["Aguardando video H.264...".into()]},
+                Screen::Video(rx,rate,health)=>{settings=Some((rate,health));if let Some(b)=&bridge{b.set(Some(rx.clone()));}video=Some(rx);active=true;vec!["Aguardando video H.264...".into()]},
                 Screen::Fatal=>vec!["Receptor indisponivel.".into(),format!("Confira a porta {PORT} e feche outros receptores.")],
             };
             panel(&mut win,&lines)?;
@@ -105,6 +112,7 @@ fn main()->Result<()>{
         if win.is_key_pressed(Key::O,KeyRepeat::No){
             if let Some(b)=&bridge{
                 let copied=arboard::Clipboard::new().and_then(|mut c|c.set_text(b.url.clone())).is_ok();
+                notice=Some(std::time::Instant::now());
                 shown=None;
                 win.set_title(if copied{"LAN Webcam | URL OBS copiada | S parar | Esc sair"}else{"LAN Webcam | Erro ao copiar. Pressione O para tentar novamente"});
             }
@@ -118,16 +126,42 @@ fn main()->Result<()>{
             active=false;video=None;let _=stop.try_send(());
             panel(&mut win,&["Encerrando...".into()])?;
         }
+        if active && win.is_key_pressed(Key::D,KeyRepeat::No){
+            let info=gpu::status();
+            let copied=arboard::Clipboard::new().and_then(|mut c|c.set_text(info)).is_ok();
+            win.set_title(if copied{"Diagnostico GPU copiado"}else{"Falha ao copiar diagnostico"});
+            notice=Some(std::time::Instant::now());
+            shown=None;
+        }
+        if active && win.is_key_pressed(Key::P,KeyRepeat::No){
+            paused=!paused;
+            if paused{panel(&mut win,&["Previa pausada | P retomar | S parar video".into()])?;}
+        }
+        if let Some((rate,_))=&settings{
+            for (key,kbps) in [Key::Key1,Key::Key2,Key::Key3,Key::Key4,Key::Key5].into_iter().zip(server::RATES){
+                if win.is_key_pressed(key,KeyRepeat::No){rate.send_replace(kbps);}
+            }
+        }
         if let Some(rx)=video.as_mut(){
             if rx.has_changed().unwrap_or(false){
-                if let Some(f)=rx.borrow_and_update().clone(){
+                let latest=rx.borrow_and_update().clone();
+                if let Some(f)=latest{
                     let hw=video::HARDWARE.load(std::sync::atomic::Ordering::Relaxed);
-                    if shown!=Some(hw){
-                        shown=Some(hw);
-                        let mode=if hw{"D3D11"}else{"OpenH264 (CPU)"};
-                        let obs=if bridge.is_some(){"O copiar URL OBS"}else{"OBS indisponivel"};
-                        win.set_title(&format!("LAN Webcam | {mode} | {obs} | S parar | Esc sair"));
+                    let (rate,health)=settings.as_ref().unwrap();
+                    let info=(hw,f.w,f.h,*rate.borrow(),health.borrow().clone(),paused);
+                    if shown.as_ref()!=Some(&info) && !notice.is_some_and(|t|t.elapsed().as_secs()<2){
+                        let mode=if hw{"D3D11"}else{"CPU"};
+                        let obs=if bridge.is_some(){"O OBS"}else{"OBS indisponivel"};
+                        win.set_title(&format!("LAN Webcam | {mode} {}x{} | {} kbps | {} | {obs} | D GPU | P previa | S parar",f.w,f.h,info.3,info.4));
+                        shown=Some(info);
                     }
+                    let now=std::time::Instant::now();
+                    if paused || now<next_preview || unsafe{IsIconic(win.get_window_handle() as _)!=0}{
+                        drop(f);
+                        win.update();
+                        continue;
+                    }
+                    next_preview=now+std::time::Duration::from_millis(65);
                     let (w,h)=win.get_size();
                     if let Some((width,height))=preview::fit(&f,w,h,&mut scaled){
                         win.update_with_buffer(&scaled,width,height)?;
