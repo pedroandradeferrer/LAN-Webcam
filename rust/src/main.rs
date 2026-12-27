@@ -49,7 +49,7 @@ fn decode(packet: &[u8]) -> Result<Frame> {
 }
 
 type Slot=Arc<Mutex<State>>;
-fn receive(url:String,slot:Slot,check:bool)->Result<()> {
+fn receive(url:String,slot:Slot)->Result<()> {
     let secret=token(&url)?;
     let stream=TcpStream::connect_timeout(&"127.0.0.1:8272".parse()?,Duration::from_secs(2))?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
@@ -60,17 +60,12 @@ fn receive(url:String,slot:Slot,check:bool)->Result<()> {
     let (mut ws,_)=tungstenite::client::client_with_config(req,stream,Some(config))?;
     ws.send(Message::Text(secret.to_owned()))?;
     ws.send(Message::Text("next".into()))?;
-    let mut count=[0;2];
+
     loop {
         match ws.read()? {
             Message::Binary(data) if data.starts_with(b"AUD0")=>continue,
             Message::Binary(data)=>{
                 let f=decode(&data)?;
-                if check {
-                    if (f.w,f.h)!=(1920,1080) {return Err("resolution".into());}
-                    count[f.matte as usize]+=1;
-                    if count[0]>=15 && count[1]>=15 {return Ok(());}
-                }
                 *slot.lock().unwrap()=State::Live(f);
             }
             Message::Text(s) if s=="clear"=>{*slot.lock().unwrap()=State::Clear; continue;}
@@ -84,10 +79,13 @@ fn receive(url:String,slot:Slot,check:bool)->Result<()> {
 }
 fn run()->Result<()> {
     let slot=Arc::new(Mutex::new(State::Empty));
-    if std::env::args().any(|x|x=="--check"){
+    let check=std::env::args().any(|x|x=="--check");
+    let mut count=[0;2];
+    let mut test_url=None;
+    if check {
         let mut s=String::new();
         io::stdin().read_line(&mut s)?;
-        return receive(s,slot,true);
+        test_url=Some(s);
     }
     let title="LAN Webcam Rust | Copie a URL do OBS e pressione V";
     let mut win=Window::new(title,960,540,WindowOptions{resize:true,scale_mode:ScaleMode::AspectRatioStretch,..Default::default()})?;
@@ -95,29 +93,43 @@ fn run()->Result<()> {
     let mut active=false;
     let mut shown=None;
     let blank=vec![0x10151c;960*540];
+    let mut size=win.get_size();
+    let mut dirty=true;
     while win.is_open() && !win.is_key_down(Key::Escape) {
-        if !active && win.is_key_pressed(Key::V,KeyRepeat::No) {
-            let url=arboard::Clipboard::new().and_then(|mut c|c.get_text()).unwrap_or_default();
+        if !active && (test_url.is_some() || win.is_key_pressed(Key::V,KeyRepeat::No)) {
+            let url=test_url.take().unwrap_or_else(||arboard::Clipboard::new().and_then(|mut c|c.get_text()).unwrap_or_default());
             if token(&url).is_ok() {
                 active=true;
                 win.set_title("LAN Webcam Rust | Saída local");
                 let shared=slot.clone();
                 std::thread::spawn(move||{
-                    let _=receive(url,shared.clone(),false);
+                    let _=receive(url,shared.clone());
                     *shared.lock().unwrap()=State::Disconnected;
                 });
             } else {win.set_title("URL inválida | Copie a URL do OBS e pressione V");}
         }
         let mut state=slot.lock().unwrap();
         match &*state {
-            State::Live(_)=>{if let State::Live(f)=std::mem::replace(&mut *state,State::Empty){shown=Some(f);}},
-            State::Disconnected=>{active=false;shown=None;win.set_title(title);*state=State::Empty;}
-            State::Clear=>{shown=None;*state=State::Empty;}
+            State::Live(_)=>{if let State::Live(f)=std::mem::replace(&mut *state,State::Empty){dirty=true;shown=Some(f);}},
+            State::Disconnected=>{if check{return Err("stream ended".into());}dirty=true;active=false;shown=None;win.set_title(title);*state=State::Empty;}
+            State::Clear=>{dirty=true;shown=None;*state=State::Empty;}
             State::Empty=>{}
         }
         drop(state);
-        if let Some(f)=&shown {win.update_with_buffer(&f.pixels,f.w,f.h)?;}else{win.update_with_buffer(&blank,960,540)?;}
+        if dirty || win.get_size()!=size {
+            size=win.get_size();
+            if let Some(f)=&shown {
+                win.update_with_buffer(&f.pixels,f.w,f.h)?;
+                if check && dirty {
+                    if (f.w,f.h)!=(1920,1080) {return Err("resolution".into());}
+                    count[f.matte as usize]+=1;
+                    if count[0]>=15 && count[1]>=15 {return Ok(());}
+                }
+            }else{win.update_with_buffer(&blank,960,540)?;}
+            dirty=false;
+        }else{win.update();}
     }
+    if check{return Err("closed early".into());}
     Ok(())
 }
 fn main(){if run().is_err(){std::process::exit(1);}}
