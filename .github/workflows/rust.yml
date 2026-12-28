@@ -1,7 +1,7 @@
 name: Receptor Rust
 on:
   push:
-    branches: ['experiment/rust']
+    branches: ['experiment/rust-0.2.1']
     paths: ['rust/**', '.github/workflows/rust.yml']
 permissions:
   contents: read
@@ -15,6 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: GPUOpen-LibrariesAndSDKs/AMF
+          ref: e8c7cd7c10d4e05c1913aa8dfd2be9f9dbdb03d6
+          path: amf-sdk
+          sparse-checkout: amf/public/include
           persist-credentials: false
       - uses: Swatinem/rust-cache@v2
         with:
@@ -34,8 +41,8 @@ jobs:
       - name: Compilar testes
         run: cargo test --release --locked --no-run
       - name: Testes curtos
-        run: cargo test --release --locked -- --nocapture
-        timeout-minutes: 3
+        run: cargo test --release --locked -- --nocapture --test-threads=1
+        timeout-minutes: 2
       - name: Abrir e fechar interface isolada
         timeout-minutes: 1
         run: |
@@ -108,7 +115,7 @@ jobs:
           if ! gh release view "$tag" --json tagName >/dev/null 2>&1; then
             gh release create "$tag" "$file" SHA256.txt --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "LAN Webcam Rust $version • Windows x64" \
-              --notes "Interface nativa, controles de câmera, pareamento salvo, efeitos e recorte de fundo. Use o APK 0.4.0, feche o outro receptor e faça um novo pareamento. A URL da fonte Navegador do OBS muda ao reabrir. Vídeo sem áudio. Executável sem assinatura digital. [Instruções](https://github.com/$GH_REPO/blob/$GITHUB_SHA/rust/README.md)"
+              --notes "Decodificação AMD AMF experimental, prévia mais leve e diagnóstico de vídeo. O suporte da Radeon depende do driver e ainda precisa ser confirmado em hardware. Use o APK 0.4.0, feche o outro receptor e faça um novo pareamento. A URL da fonte Navegador do OBS muda ao reabrir. Vídeo sem áudio. Executável sem assinatura digital. [Instruções](https://github.com/$GH_REPO/blob/$GITHUB_SHA/rust/README.md)"
           fi
           mkdir verify
           cd verify

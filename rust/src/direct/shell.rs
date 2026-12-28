@@ -63,16 +63,16 @@ impl Drop for Shell{
 static RESTORE:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 static TOGGLE:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 
-extern "C"{fn read_metrics(cpu:*mut f64,ram:*mut f64,gpu:*mut f64);}
-pub struct Metrics{pub cpu:f64,pub ram:f64,pub gpu:f64,pub fps:f64,time:Instant,count:u64}
+extern "C"{fn read_metrics(cpu:*mut f64,ram:*mut f64,gpu:*mut f64,decode:*mut f64);}
+pub struct Metrics{pub cpu:f64,pub ram:f64,pub gpu:f64,pub decode:f64,pub fps:f64,time:Instant,count:u64}
 impl Metrics{
-    pub fn new()->Self{Self{cpu:0.,ram:0.,gpu:-1.,fps:0.,time:Instant::now(),count:0}}
+    pub fn new()->Self{Self{cpu:0.,ram:0.,gpu:-1.,decode:-1.,fps:0.,time:Instant::now(),count:0}}
     pub fn tick(&mut self){
         let dt=self.time.elapsed().as_secs_f64();
         if dt<1.0{return}
         let count=super::video::COUNT.load(std::sync::atomic::Ordering::Relaxed);
         self.fps=(count-self.count)as f64/dt;
         self.count=count;self.time=Instant::now();
-        unsafe{read_metrics(&mut self.cpu,&mut self.ram,&mut self.gpu)}
+        unsafe{read_metrics(&mut self.cpu,&mut self.ram,&mut self.gpu,&mut self.decode)}
     }
 }

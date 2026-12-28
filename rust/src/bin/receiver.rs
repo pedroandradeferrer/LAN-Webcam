@@ -28,21 +28,30 @@ fn limit()->Result<()> {
 
 
 fn main()->Result<()>{
+    if std::env::args().any(|a|a=="--amf-notice"){println!("{}",include_str!("../../AMF-NOTICE.txt"));return Ok(())}
     limit()?;
     let runtime=tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build()?;
     let icon=eframe::icon_data::from_png_bytes(include_bytes!("../../../native/assets/icon.png"))?;
-    let options=eframe::NativeOptions{
+    let mut options=eframe::NativeOptions{
         viewport:eframe::egui::ViewportBuilder::default().with_inner_size([1210.,745.])
             .with_min_inner_size([900.,620.]).with_icon(icon.clone()),
         renderer:eframe::Renderer::Wgpu,
         ..Default::default()
     };
+    options.wgpu_options.desired_maximum_frame_latency=Some(1);
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup)=&mut options.wgpu_options.wgpu_setup{
+        let original=setup.device_descriptor.clone();
+        setup.device_descriptor=std::sync::Arc::new(move|a|{
+            let mut desc=original(a);
+            desc.memory_hints=wgpu::MemoryHints::MemoryUsage;
+            desc
+        });
+    }
     let result=eframe::run_native("LAN Webcam",options,Box::new(move|cc|{
         Ok(Box::new(desktop::App::new(cc,runtime,icon)))
     }));
     result.map_err(|e|anyhow::anyhow!("{e}"))
 }
-#[cfg(test)]
 #[path="../direct/preview.rs"] mod preview;
 #[cfg(test)]
 #[path="../direct/tests.rs"] mod tests;

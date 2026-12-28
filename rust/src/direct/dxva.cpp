@@ -11,6 +11,7 @@
 #include <wmcodecdsp.h>
 #include <wrl/client.h>
 #include <new>
+#include "amd.hpp"
 using Microsoft::WRL::ComPtr;
 static thread_local char diagnostic[384];
 static thread_local UINT vendor,model;
@@ -22,6 +23,7 @@ extern "C" const char* gpu_status(){ return diagnostic; }
 #define CHECK(call) do { HRESULT resultCode=(call); if(FAILED(resultCode)) return fail(#call,resultCode); } while(false)
 
 struct Decoder {
+    AmdDecoder amd;
     bool com=false, mf=false;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
@@ -31,6 +33,7 @@ struct Decoder {
     UINT w=0,h=0,sw=0,sh=0;
     LONGLONG pts=0;
     ~Decoder(){
+        amd.close();
         if(transform) transform->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH,0);
         transform.Reset(); staging.Reset(); manager.Reset(); context.Reset(); device.Reset();
         if(mf) MFShutdown();
@@ -77,7 +80,10 @@ struct Decoder {
             stream.OutputFormat=DXGI_FORMAT_NV12;
             UINT count=0;
             last=video->GetVideoDecoderConfigCount(&stream,&count);
-            if(FAILED(last)||!count|| (device && best>=desc.DedicatedVideoMemory))continue;
+            if((FAILED(last)||!count) && desc.VendorId!=0x1002)continue;
+            if(device && ((vendor==0x1002 && desc.VendorId!=0x1002) ||
+               (vendor==desc.VendorId && best>=desc.DedicatedVideoMemory) ||
+               (vendor!=0x1002 && desc.VendorId!=0x1002 && best>=desc.DedicatedVideoMemory)))continue;
             best=desc.DedicatedVideoMemory;
             vendor=desc.VendorId;model=desc.DeviceId;
             device=candidate;context=ctx;
@@ -94,6 +100,13 @@ struct Decoder {
         ComPtr<ID3D10Multithread> lock;
         if(FAILED(context.As(&lock))) {CHECK(device.As(&lock));}
         lock->SetMultithreadProtected(TRUE);
+        if(vendor==0x1002){
+            if(amd.open(device.Get(),width,height)==0){
+                snprintf(diagnostic,sizeof(diagnostic),"%04X:%04X AMD AMF H264",vendor,model);
+                return 0;
+            }
+            amd.close();
+        }
         UINT token;
         CHECK(MFCreateDXGIDeviceManager(&token,&manager));
         CHECK(manager->ResetDevice(device.Get(),token));
@@ -112,6 +125,7 @@ struct Decoder {
         if(format()<0) return -1;
         CHECK(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING,0));
         CHECK(transform->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM,0));
+        snprintf(diagnostic,sizeof(diagnostic),"%04X:%04X MF DX11 %s",vendor,model,amd.reason);
         return 0;
     }
     int read(IMFSample* sample,BYTE* dst,UINT cap,UINT* size){
@@ -144,6 +158,11 @@ struct Decoder {
         return 1;
     }
     int push(const BYTE* data,UINT n,BYTE* dst,UINT cap,UINT* size){
+        if(amd.component){
+            int result=amd.push(data,n,dst,cap,size);
+            if(result<0)fail(amd.reason,E_FAIL);
+            return result;
+        }
         ComPtr<IMFSample> sample;
         ComPtr<IMFMediaBuffer> buf;
         CHECK(MFCreateSample(&sample));
@@ -175,6 +194,7 @@ extern "C" Decoder* gpu_open(UINT width,UINT height){
     if(p && p->init(width,height)<0){delete p;return nullptr;}
     return p;
 }
+extern "C" int gpu_is_amd(Decoder* p){return p->amd.component?1:0;}
 extern "C" void gpu_close(Decoder* p){delete p;}
 extern "C" int gpu_push(Decoder* p,const BYTE* data,UINT n,BYTE* dst,UINT cap,UINT* size){
     return p->push(data,n,dst,cap,size);
@@ -188,7 +208,8 @@ extern "C" int gpu_push(Decoder* p,const BYTE* data,UINT n,BYTE* dst,UINT cap,UI
 #pragma comment(lib,"pdh.lib")
 #pragma comment(lib,"psapi.lib")
 static ULONGLONG ticks(FILETIME ft){return (ULONGLONG(ft.dwHighDateTime)<<32)|ft.dwLowDateTime;}
-extern "C" void read_metrics(double* cpu,double* ram,double* gpu){
+extern "C" void read_metrics(double* cpu,double* ram,double* gpu,double* decode){
+    *decode=-1;
     static ULONGLONG wall=0,used=0;
     FILETIME a,b,k,u,now;
     GetSystemTimeAsFileTime(&now);
@@ -216,7 +237,10 @@ extern "C" void read_metrics(double* cpu,double* ram,double* gpu){
     auto prefix=L"pid_"+std::to_wstring(GetCurrentProcessId())+L"_";
     for(DWORD i=0;i<count;i++){
         auto &v=items[i];
-        if(v.FmtValue.CStatus<=1 && wcsncmp(v.szName,prefix.c_str(),prefix.size())==0 && v.FmtValue.doubleValue>*gpu)
-            *gpu=v.FmtValue.doubleValue;
+        if(v.FmtValue.CStatus>1||wcsncmp(v.szName,prefix.c_str(),prefix.size())!=0)continue;
+        const double value=v.FmtValue.doubleValue;
+        if(value>*gpu)*gpu=value;
+        if((wcsstr(v.szName,L"engtype_VideoDecode")||wcsstr(v.szName,L"engtype_Video Decode")||
+            wcsstr(v.szName,L"engtype_Video Codec")||wcsstr(v.szName,L"engtype_VideoCodec"))&&value>*decode)*decode=value;
     }
 }

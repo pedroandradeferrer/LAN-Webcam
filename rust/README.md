@@ -37,3 +37,13 @@ Esta prévia experimental recebe uma câmera por vez e não fornece áudio ou dr
 ## Compilar
 
 Use Windows x64, Rust MSVC, Visual C++ e Windows SDK com C++/WinRT. No diretório `rust`, execute os passos de conversão do modelo e compilação do [workflow](../.github/workflows/rust.yml). Python só participa da conversão do modelo durante o build. O arquivo ONNX gerado é embutido no executável. O GitHub Actions valida antes de publicar. O visualizador antigo `lan-webcam-preview.exe` não faz parte do download.
+
+## Rust 0.2.1 e placas Radeon
+
+A preferência no Windows x64 é pelo componente AVC do AMD AMF instalado com o driver. O aplicativo tenta apenas a DLL do sistema e exige que o componente declare aceleração de hardware. A indicação **AMD AMF** aparece depois que o primeiro quadro NV12 da superfície DX11 foi recebido e convertido. Em caso de falha ao iniciar, o receptor tenta Media Foundation. Uma falha durante a decodificação ativa a alternativa OpenH264 por CPU.
+
+**MF · D3D11** informa o tipo de superfície do Windows, sem garantir uso do decodificador físico. **GPU vídeo** mede os motores Video Decode e Video Codec do processo quando expostos pelo Windows. **GPU máx.** considera também o desenho da janela e o recorte. Pressione **D** durante a transmissão para copiar as informações do caminho ativo.
+
+Em Full HD a textura da prévia usa metade da largura e altura. A imagem encaminhada ao OBS continua no tamanho recebido. O uso de CPU da recompressão JPEG e o uso de memória do driver variam conforme a máquina.
+
+Para compilar, disponibilize os [cabeçalhos AMF 1.4.33](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/tree/e8c7cd7c10d4e05c1913aa8dfd2be9f9dbdb03d6/amf/public/include) em `amf-sdk/amf/public/include` na raiz do repositório. A automação faz isso apenas na compilação. Nenhuma DLL da AMD acompanha o executável.

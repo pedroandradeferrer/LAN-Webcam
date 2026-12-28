@@ -1,6 +1,6 @@
 use super::{effects::{Pipeline,Settings,SPEEDS},gpu,obs,server::{Server,Screen,Decision,Manage,PORT,RATES},shell::{Shell,Metrics},video};
 use eframe::egui::{self as e,Color32 as Color,RichText,Ui,Vec2};
-use std::{net::Ipv4Addr,time::{Instant,Duration},sync::atomic::Ordering};
+use std::{net::Ipv4Addr,time::{Instant,Duration}};
 use tokio::sync::{mpsc,watch,oneshot};
 use serde_json::Value;
 const TEAL:Color=Color::from_rgb(94,224,196);
@@ -144,10 +144,11 @@ impl App{
         }
         ui.separator();section(ui,"DESEMPENHO");
         item(ui,"CPU",format!("{:.1}%",self.metrics.cpu));
-        item(ui,"GPU",if self.metrics.gpu<0.{"—".into()}else{format!("{:.1}%",self.metrics.gpu)});
+        item(ui,"GPU vídeo",if self.metrics.decode<0.{"—".into()}else{format!("{:.2}%",self.metrics.decode)});
+        item(ui,"GPU máx.",if self.metrics.gpu<0.{"—".into()}else{format!("{:.1}%",self.metrics.gpu)});
         item(ui,"Privada",format!("{:.0} MiB",self.metrics.ram));
         if self.live.is_some(){
-            if ui.link("Copiar diagnóstico GPU").clicked(){ctx.copy_text(gpu::status());self.notify("Diagnóstico copiado")}
+            if ui.link("Copiar diagnóstico GPU").clicked(){ctx.copy_text(format!("{} | Video {:.2}% | {:.0} MiB",gpu::status(),self.metrics.decode,self.metrics.ram));self.notify("Diagnóstico copiado")}
         }
         ui.separator();
         if ui.add_enabled(self.shell.enabled(),e::Button::new("Enviar à bandeja")).clicked(){self.tray(ctx);}
@@ -232,7 +233,7 @@ impl App{
         });
         ui.horizontal_wrapped(|ui|{
             if let Some(l)=&self.live{
-                let mode=if video::HARDWARE.load(Ordering::Relaxed){"D3D11"}else{"CPU"};
+                let mode=video::mode();
                 if let Some(f)=l.pipeline.frames.borrow().as_ref(){
                     ui.monospace(format!("{} × {}   {:.0} FPS de entrada   {mode}",f.w,f.h,self.metrics.fps));
                 }
@@ -248,22 +249,17 @@ impl App{
         }else{ui.colored_label(Color::LIGHT_RED,"OBS indisponível. Confira a porta 8272.");}
     }
     fn preview(&mut self,ctx:&e::Context){
-        if self.paused||self.updated.elapsed()<Duration::from_millis(65){return}
+        if self.paused{self.texture=None;return}
+        if self.updated.elapsed()<Duration::from_millis(65){return}
         let Some(l)=self.live.as_mut() else{return};
         let rx=&mut l.pipeline.frames;
-        if !rx.has_changed().unwrap_or(false){return}
+        if self.texture.is_some()&&!rx.has_changed().unwrap_or(false){return}
         self.updated=Instant::now();
         let Some(f)=rx.borrow_and_update().clone() else{self.texture=None;return};
-        let mut pixels=Vec::with_capacity(f.w*f.h);
-        for (i,p) in f.pixels.iter().enumerate(){
-            let [_,r,g,b]=p.to_be_bytes();
-            pixels.push(if let Some(mask)=&f.mask{
-                Color::from_rgba_unmultiplied(r,g,b,mask[(i/f.w*256/f.h)*256+i%f.w*256/f.w])
-            }else{Color::from_rgb(r,g,b)});
-        }
-        let img=e::ColorImage{size:[f.w,f.h],pixels};
-        if let Some(t)=&mut self.texture{t.set(img,e::TextureOptions::LINEAR);}
-        else{self.texture=Some(ctx.load_texture("camera",img,e::TextureOptions::LINEAR));}
+        let img=super::preview::texture(&f);
+        if let Some(t)=self.texture.as_mut().filter(|t|t.size()==img.size){
+            t.set_partial([0,0],img,e::TextureOptions::LINEAR);
+        }else{self.texture=Some(ctx.load_texture("camera",img,e::TextureOptions::LINEAR));}
     }
     fn effects(&mut self,ctx:&e::Context){
         let mut open=self.fx;
@@ -314,13 +310,14 @@ impl eframe::App for App{
         let old=self.settings;
         if self.shell.events(){if self.settings.mode!=super::fun::Mode::Dvd{self.settings.mode=super::fun::Mode::Normal;}self.settings.fps=if self.settings.fps==2{0}else{2}}
         let minimized=ctx.input(|i|i.viewport().minimized.unwrap_or(false));
+        if self.shell.hidden||minimized{self.texture=None;}
         if !self.shell.hidden&&!minimized{
             self.metrics.tick();
             if !ctx.wants_keyboard_input(){
                 if ctx.input(|i|i.key_pressed(e::Key::O)){self.copy_obs(ctx)}
                 if ctx.input(|i|i.key_pressed(e::Key::S)){self.stop()}
                 if ctx.input(|i|i.key_pressed(e::Key::P)){self.paused=!self.paused;}
-                if ctx.input(|i|i.key_pressed(e::Key::D)){ctx.copy_text(gpu::status());self.notify("Diagnóstico copiado")}
+                if ctx.input(|i|i.key_pressed(e::Key::D)){ctx.copy_text(format!("{} | Video {:.2}% | {:.0} MiB",gpu::status(),self.metrics.decode,self.metrics.ram));self.notify("Diagnóstico copiado")}
                 if let Some(l)=&self.live{
                     for (k,n) in [e::Key::Num1,e::Key::Num2,e::Key::Num3,e::Key::Num4,e::Key::Num5].into_iter().zip(RATES){
                         if ctx.input(|i|i.key_pressed(k)){l.rate.send_replace(n);}
@@ -348,7 +345,7 @@ impl eframe::App for App{
             if self.fx{self.effects(ctx)}
         }
         if old!=self.settings{if let Some(l)=&self.live{l.pipeline.settings.send_replace(self.settings);}}
-        ctx.request_repaint_after(Duration::from_millis(if minimized||self.shell.hidden{350}else if self.live.is_some()&&!self.paused{33}else{150}));
+        ctx.request_repaint_after(Duration::from_millis(if minimized||self.shell.hidden{350}else if self.live.is_some()&&!self.paused{64}else{150}));
         if self.smoke{ctx.send_viewport_cmd(e::ViewportCommand::Close);}
     }
 }

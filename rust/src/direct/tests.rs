@@ -160,3 +160,43 @@ fn phone_power(){
     assert_eq!(battery(&json!({"percent":"53","charge":"3","power":"0"})).unwrap(),"53%");
     assert!(battery(&json!({"percent":"101","power":"1"})).is_none());
 }
+
+#[test]
+fn full_hd_workload(){
+    use std::{hint::black_box,time::Instant};
+    let (w,h)=(1080usize,1920usize);
+    let mut data=vec![128u8;w*h*3/2];
+    for (i,p) in data[..w*h].iter_mut().enumerate(){*p=(16+i%219) as u8;}
+    let mut f=video::Frame{w,h,pixels:vec![],mask:None};
+    super::gpu::convert(&data,w,h,&mut f.pixels).unwrap();
+    let ptr=f.pixels.as_ptr();
+    let start=Instant::now();
+    for _ in 0..12{
+        super::gpu::convert(black_box(&data),w,h,&mut f.pixels).unwrap();
+        assert_eq!(ptr,f.pixels.as_ptr());
+        black_box(&f.pixels);
+    }
+    let fast=start.elapsed().as_secs_f64()*1000./12.;
+    let mut rgb=vec![0u8;w*h*3];
+    let mut old=Vec::with_capacity(w*h);
+    let start=Instant::now();
+    for _ in 0..12{
+        let (y,uv)=black_box(&data).split_at(w*h);
+        for (row,line) in rgb.chunks_exact_mut(w*3).enumerate(){
+            let chroma=&uv[row/2*w..];
+            for (x,p) in line.chunks_exact_mut(3).enumerate(){
+                let l=298*(y[row*w+x] as i32-16)+128;
+                let u=chroma[x&!1] as i32-128;
+                let v=chroma[x|1] as i32-128;
+                let byte=|n:i32|(n>>8).clamp(0,255) as u8;
+                p.copy_from_slice(&[byte(l+409*v),byte(l-100*u-208*v),byte(l+516*u)]);
+            }
+        }
+        old.clear();
+        old.extend(rgb.chunks_exact(3).map(|p|u32::from_be_bytes([0,p[0],p[1],p[2]])));
+        black_box(&old);
+    }
+    let slow=start.elapsed().as_secs_f64()*1000./12.;
+    assert!(old.iter().zip(&f.pixels).all(|(a,b)|(*a as u8).abs_diff(*b as u8)<=2));
+    println!("BENCH NV12 1080x1920 old_ms={slow:.3} new_ms={fast:.3} scratch_saved={} preview_bytes={}",rgb.len(),super::preview::texture(&f).pixels.len()*4);
+}

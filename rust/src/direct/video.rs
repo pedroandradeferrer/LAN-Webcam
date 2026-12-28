@@ -14,7 +14,12 @@ use webrtc::{
 };
 
 pub static COUNT:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
-pub static HARDWARE:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+use std::sync::atomic::{AtomicU8,AtomicU64,Ordering::Relaxed};
+static BACKEND:AtomicU8=AtomicU8::new(0);
+pub static DECODED:AtomicU64=AtomicU64::new(0);
+pub fn mode()->&'static str{
+    match BACKEND.load(Relaxed){2=>"AMD AMF",1=>"MF · D3D11",3=>"OpenH264 · CPU",_=>"Iniciando"}
+}
 
 #[derive(Clone)]
 pub struct Frame {pub mask:Option<Arc<Vec<u8>>>,pub w:usize,pub h:usize,pub pixels:Vec<u32>}
@@ -46,7 +51,12 @@ pub(super) fn publish(rgb:&[u8],w:usize,h:usize,out:&Output,spare:&mut Vec<u32>)
     let mut pixels=std::mem::take(spare);
     pixels.clear();
     pixels.extend(rgb.chunks_exact(3).map(|p|u32::from_be_bytes([0,p[0],p[1],p[2]])));
+    submit(pixels,w,h,out,spare);
+}
+
+fn submit(mut pixels:Vec<u32>,w:usize,h:usize,out:&Output,spare:&mut Vec<u32>){
     repair_edges(&mut pixels,w,h);
+    DECODED.fetch_add(1,Relaxed);
     COUNT.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
     let old=out.send_replace(Some(Arc::new(Frame{w,h,pixels,mask:None})));
     if let Some(frame)=old.and_then(Arc::into_inner){
@@ -55,7 +65,8 @@ pub(super) fn publish(rgb:&[u8],w:usize,h:usize,out:&Output,spare:&mut Vec<u32>)
 }
 
 fn decode(mut rx:mpsc::Receiver<bytes::Bytes>,out:Output,refresh:Arc<std::sync::atomic::AtomicBool>)->Result<()>{
-    HARDWARE.store(false,std::sync::atomic::Ordering::Relaxed);
+    BACKEND.store(0,Relaxed);
+    DECODED.store(0,Relaxed);
     let mut gpu:Option<super::gpu::Gpu>=None;
     let mut probe=true;
     let mut decoder=None;
@@ -76,16 +87,17 @@ fn decode(mut rx:mpsc::Receiver<bytes::Bytes>,out:Output,refresh:Arc<std::sync::
             gpu=super::gpu::Gpu::new(w,h);
         }
         if let Some(hw)=gpu.as_mut(){
-            match hw.decode(&data,&mut rgb){
+            match hw.decode(&data,&mut spare){
                 Ok(Some((w,h)))=>{
-                    HARDWARE.store(true,std::sync::atomic::Ordering::Relaxed);
-                    publish(&rgb,w,h,&out,&mut spare);
+                    BACKEND.store(if hw.amd{2}else{1},Relaxed);
+                    let pixels=std::mem::take(&mut spare);
+                    submit(pixels,w,h,&out,&mut spare);
                     #[cfg(test)] println!("D3D11 texture decoded");
                     continue;
                 }
                 Ok(None)=>continue,
                 Err(())=>{
-                    HARDWARE.store(false,std::sync::atomic::Ordering::Relaxed);
+                    BACKEND.store(0,Relaxed);
                     gpu=None;
                     refresh.store(true,std::sync::atomic::Ordering::Release);
                     if !data.windows(4).any(|n|n[..3]==[0,0,1] && n[3]&31==5){continue;}
@@ -100,6 +112,7 @@ fn decode(mut rx:mpsc::Receiver<bytes::Bytes>,out:Output,refresh:Arc<std::sync::
             Ok(Some(yuv))=>{
                 let (w,h)=yuv.dimensions();
                 ensure!(w>0 && h>0 && w<=1920 && h<=1920 && w*h<=1920*1088,"dimensions");
+                BACKEND.store(3,Relaxed);
                 rgb.resize(w*h*3,0);
                 yuv.write_rgb8(&mut rgb);
                 publish(&rgb,w,h,&out,&mut spare);
